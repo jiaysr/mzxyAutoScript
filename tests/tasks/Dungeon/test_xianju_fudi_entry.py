@@ -157,7 +157,7 @@ class FakeInsideDungeon(XianjuFudi):
 
     def dungeon_minimap_walk(self, corner, click_rule, target_map, position=None,
                              tolerance=None, timeout=None, abort_on_leave=False,
-                             retries=1):
+                             retries=1, retry_action=None):
         self.calls.append(('minimap_walk', corner, click_rule.name, target_map,
                            position, tolerance))
         return self.room_entry_ok
@@ -262,6 +262,97 @@ def test_run_from_inside_stops_when_room_entry_fails():
     assert not [call for call in fake.calls if call[0] == 'fight']
 
 
+# ---------------------------------------------------------------- 点门后没位移：轮盘重试
+class FakeMinimapWalk(DungeonBase):
+    """只测 dungeon_minimap_walk 的重试回调，不碰设备"""
+
+    name = '测试副本'
+
+    def __init__(self, wait_results):
+        self.events = []
+        self.wait_results = list(wait_results)
+        self.device = SimpleNamespace(
+            sleep=lambda seconds: self.events.append(('sleep', seconds)))
+
+    def map_current_location(self, image=None):
+        return None
+
+    def dungeon_click_minimap_target(self, corner, click_rule):
+        self.events.append(('click', corner, click_rule.name))
+        return True
+
+    def dungeon_wait_location(self, name, position=None, tolerance=None,
+                              timeout=None, abort_on_leave=False):
+        self.events.append(('wait', name, position, tolerance))
+        return self.wait_results.pop(0)
+
+
+def test_minimap_walk_calls_retry_action_between_attempts():
+    fake = FakeMinimapWalk([False, True])
+
+    def nudge():
+        fake.events.append(('nudge',))
+
+    assert DungeonBase.dungeon_minimap_walk(
+        fake, 'top_left', SimpleNamespace(name='xianju_fudi_room_3'),
+        '仙居福地[副本]', (238, 160), tolerance=10, retries=1,
+        retry_action=nudge) is True
+    assert fake.events == [
+        ('click', 'top_left', 'xianju_fudi_room_3'),
+        ('wait', '仙居福地[副本]', (238, 160), 10),
+        ('nudge',),
+        ('sleep', 0.5),
+        ('click', 'top_left', 'xianju_fudi_room_3'),
+        ('wait', '仙居福地[副本]', (238, 160), 10),
+    ]
+
+
+def test_minimap_walk_calls_retry_action_only_between_attempts():
+    fake = FakeMinimapWalk([False, False])
+
+    def nudge():
+        fake.events.append(('nudge',))
+
+    assert DungeonBase.dungeon_minimap_walk(
+        fake, 'top_left', SimpleNamespace(name='xianju_fudi_room_3'),
+        '仙居福地[副本]', (238, 160), tolerance=10, retries=1,
+        retry_action=nudge) is False
+    assert [event[0] for event in fake.events] == [
+        'click', 'wait', 'nudge', 'sleep', 'click', 'wait']
+
+
+class FakeEnterRoom(XianjuFudi):
+    """只测 enter_room 把轮盘回调传给 dungeon_minimap_walk"""
+
+    def __init__(self):
+        self.calls = []
+        self.retry_action = None
+
+    def dungeon_minimap_walk(self, corner, click_rule, target_map, position=None,
+                             tolerance=None, timeout=None, abort_on_leave=False,
+                             retries=1, retry_action=None):
+        self.calls.append(('walk', corner, click_rule.name, target_map,
+                           position, tolerance, retries))
+        self.retry_action = retry_action
+        return False
+
+    def map_hold_direction(self, direction, hold, ratio=1.0):
+        self.calls.append(('nudge', direction, hold))
+
+
+def test_enter_room_passes_joystick_retry_callback():
+    fake = FakeEnterRoom()
+    assert XianjuFudi.enter_room(
+        fake, '森', 'xianju_fudi_room_3', (238, 160)) is False
+    assert fake.calls == [
+        ('walk', 'top_left', 'xianju_fudi_room_3', '仙居福地[副本]',
+         (238, 160), XianjuFudi.ROOM_ARRIVE_TOLERANCE, 1),
+    ]
+    assert callable(fake.retry_action)
+    fake.retry_action()
+    assert fake.calls[-1] == ('nudge', (0, 1), 1.0)
+
+
 def test_run_from_inside_stops_when_boss_fight_fails():
     fake = FakeInsideDungeon(fight_results=['timeout'])
     assert XianjuFudi.run_from_inside(fake) is False
@@ -351,7 +442,7 @@ class FakeWalkRetry(XianjuFudi):
 
     def dungeon_minimap_walk(self, corner, click_rule, target_map, position=None,
                              tolerance=None, timeout=None, abort_on_leave=False,
-                             retries=1):
+                             retries=1, retry_action=None):
         self.calls.append(('exit', click_rule.name, target_map))
         return True
 
@@ -521,7 +612,7 @@ class FakePrepareOrder(XianjuFudi):
 
     def dungeon_minimap_walk(self, corner, click_rule, target_map, position=None,
                              tolerance=None, timeout=None, abort_on_leave=False,
-                             retries=1):
+                             retries=1, retry_action=None):
         self.calls.append('enter_dungeon')
         return True
 

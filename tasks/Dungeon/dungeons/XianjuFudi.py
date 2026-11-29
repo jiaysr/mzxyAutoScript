@@ -18,6 +18,7 @@
     鑫    709,363,28,23             330,156       419,85
 
 - 进房间沿用通用操作：`dungeon_minimap_walk()`（点小地图房间入口 -> 等走到落点坐标）；
+  如果点门后人物一直没位移（等待超时），先把轮盘向下推 1s，再重新点同一房间门；
 - 房间里没有可点的 Boss 图标，改用 `dungeon_go_to_position()`
   （底层是 `GameUi.map_go_to_coordinate`，按坐标点地面自动寻路）；
   走位时**同时尝试锁敌**（`lock_targets`，轮询回调），一锁到就停下开打 ——
@@ -334,12 +335,22 @@ class XianjuFudi(DungeonBase):
 
     def enter_room(self, boss_name: str, room_rule_name: str,
                    room_position: tuple) -> bool:
-        """点小地图房间入口，等角色走进房间到达落点坐标"""
+        """点小地图房间入口，等角色走进房间到达落点坐标；
+
+        点门后 90s 没有任何位移时，`dungeon_minimap_walk` 会回调
+        `_move_down_for_room_retry`：轮盘向下 1s，再重新点同一房间门。
+        """
         logger.hr(f'[{self.name}] 进入 [{boss_name}] 的房间', level=2)
         room_rule = getattr(self, f'C_{room_rule_name.upper()}')
         if self.dungeon_minimap_walk(self.ROOM_CORNER, room_rule, self.MAP_NAME,
                                      room_position,
-                                     tolerance=self.ROOM_ARRIVE_TOLERANCE):
+                                     tolerance=self.ROOM_ARRIVE_TOLERANCE,
+                                     retry_action=self._move_down_for_room_retry):
             return True
         logger.warning(f'Unable to enter room of boss [{boss_name}]')
         return False
+
+    def _move_down_for_room_retry(self) -> None:
+        """点房间门后人物完全没动：把轮盘向下推 1s，再让调用方重新点门"""
+        logger.warning(f'[{self.name}] 点门后人物未移动，轮盘向下 1s 后重试')
+        self.map_hold_direction((0, 1), 1.0)

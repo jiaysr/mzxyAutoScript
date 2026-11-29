@@ -538,7 +538,7 @@ class DungeonBase(GameUi, DungeonAssets):
     def dungeon_minimap_walk(self, corner: str, click_rule, target_map: str,
                              position: tuple = None, tolerance: int = None,
                              timeout: int = None, abort_on_leave: bool = False,
-                             retries: int = 1) -> bool:
+                             retries: int = 1, retry_action=None) -> bool:
         """
         在小地图上点目标位置，人物自动寻路过去，再确认到达。
 
@@ -548,6 +548,8 @@ class DungeonBase(GameUi, DungeonAssets):
         :param position: 目标坐标；None = 只校验地点名
         :param abort_on_leave: 副本地图内移动时，离开该地图视为死亡未通关
         :param retries: 失败后重试次数（重新开小地图、重新点击）
+        :param retry_action: 每次等待超时、重新点击前的回调；用于点到门后人物
+                             完全没动时先摇杆挪一下（仙居福地进房间）
         """
         logger.hr(f'[{self.name}] 前往 {target_map} {position or ""}')
         tolerance = tolerance if tolerance is not None else self.DUNGEON_WALK_TOLERANCE
@@ -571,6 +573,8 @@ class DungeonBase(GameUi, DungeonAssets):
                 return True
             if attempt < retries:
                 logger.warning(f'Walk to [{target_map}] failed, retry {attempt + 1}/{retries}')
+                if retry_action is not None:
+                    retry_action()
                 self.device.sleep(0.5)
         return False
 
