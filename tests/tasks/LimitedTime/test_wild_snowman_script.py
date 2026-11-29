@@ -379,7 +379,7 @@ def test_battle_target_ok_resets_fail_count():
     task = SimpleNamespace(
         _target_fail_count=7,
         ui_target_attackable=lambda image=None: True,
-        ui_target_name=lambda: '可愛雪人',
+        ui_target_name=lambda names=None: '可愛雪人',
         ocr_name_match=ScriptTask.ocr_name_match,
     )
     assert ScriptTask.battle_target_ok(task, ['可愛雪人']) is True
@@ -389,7 +389,7 @@ def test_battle_target_ok_resets_fail_count():
 def test_battle_target_ok_rejects_attackable_player():
     task = SimpleNamespace(
         ui_target_attackable=lambda image=None: True,
-        ui_target_name=lambda: '孤舟载雪渡寒江',
+        ui_target_name=lambda names=None: '孤舟载雪渡寒江',
         ocr_name_match=ScriptTask.ocr_name_match,
     )
     assert ScriptTask.battle_target_ok(task, ['可爱雪人', '陵鱼'], image=None) is False
@@ -398,7 +398,7 @@ def test_battle_target_ok_rejects_attackable_player():
 def test_battle_target_ok_accepts_whitelist():
     task = SimpleNamespace(
         ui_target_attackable=lambda image=None: True,
-        ui_target_name=lambda: '可愛雪人',
+        ui_target_name=lambda names=None: '可愛雪人',
         ocr_name_match=ScriptTask.ocr_name_match,
     )
     assert ScriptTask.battle_target_ok(task, ['可爱雪人', '可愛雪人'], image=None) is True
@@ -407,7 +407,7 @@ def test_battle_target_ok_accepts_whitelist():
 def test_battle_target_ok_false_when_not_attackable():
     task = SimpleNamespace(
         ui_target_attackable=lambda image=None: False,
-        ui_target_name=lambda: '可愛雪人',
+        ui_target_name=lambda names=None: '可愛雪人',
         ocr_name_match=ScriptTask.ocr_name_match,
     )
     assert ScriptTask.battle_target_ok(task, ['可愛雪人']) is False
@@ -416,7 +416,7 @@ def test_battle_target_ok_false_when_not_attackable():
 def test_battle_target_ok_tolerates_empty_name():
     task = SimpleNamespace(
         ui_target_attackable=lambda image=None: True,
-        ui_target_name=lambda: '',
+        ui_target_name=lambda names=None: '',
         ocr_name_match=ScriptTask.ocr_name_match,
     )
     assert ScriptTask.battle_target_ok(task, ['可愛雪人']) is True

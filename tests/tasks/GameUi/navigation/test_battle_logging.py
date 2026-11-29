@@ -67,7 +67,7 @@ def test_relock_suppresses_click_log_and_keeps_whitelist_mismatch(monkeypatch):
         device=device,
         screenshot=lambda: None,
         ui_target_attackable=lambda image=None: True,
-        ui_target_name=lambda: '路人甲',
+        ui_target_name=lambda names=None: '路人甲',
         ocr_name_match=lambda text, expected: text == expected,
     )
 
@@ -136,3 +136,84 @@ def test_switch_target_once_clicks_without_waiting():
         'x': 11, 'y': 22, 'control_name': 'BATTLE_TARGET', 'log': False,
     }]
     assert device.cleared == 1
+
+
+def test_ui_target_name_rec_accepts_whitelisted_name(monkeypatch):
+    attrs = []
+    monkeypatch.setattr(battle_module.logger, 'attr',
+                        lambda name, text: attrs.append((name, text)))
+
+    class FakeRule:
+        roi = (508, 4, 196, 39)
+
+        def crop(self, image, roi):
+            return image
+
+        def pre_process(self, crop):
+            return crop
+
+        model = SimpleNamespace(ocr_single_line=lambda image: ('万事通', 0.99))
+
+    task = SimpleNamespace(
+        device=SimpleNamespace(image=SimpleNamespace(size=1)),
+        exist_image=lambda: True,
+        O_TARGET_NAME_COLOR=FakeRule(),
+        TARGET_NAME_REC_MIN_SCORE=0.8,
+        TARGET_NAME_REC_MAX_LEN=12,
+    )
+
+    assert SimpleBattle.ui_target_name_rec(task, ['万事通']) == '万事通'
+    assert attrs == [('Target name', '万事通')]
+
+
+def test_ui_target_name_rec_rejects_wrong_name_and_low_score():
+    class FakeRule:
+        roi = (508, 4, 196, 39)
+
+        def crop(self, image, roi):
+            return image
+
+        def pre_process(self, crop):
+            return crop
+
+        def __init__(self, text, score):
+            self.model = SimpleNamespace(ocr_single_line=lambda image: (text, score))
+
+    def task(rule):
+        return SimpleNamespace(
+            device=SimpleNamespace(image=SimpleNamespace(size=1)),
+            exist_image=lambda: True,
+            O_TARGET_NAME_COLOR=rule,
+            TARGET_NAME_REC_MIN_SCORE=0.8,
+            TARGET_NAME_REC_MAX_LEN=12,
+        )
+
+    assert SimpleBattle.ui_target_name_rec(task(FakeRule('沙主', 0.99)), ['沙王']) == ''
+    assert SimpleBattle.ui_target_name_rec(task(FakeRule('万事通', 0.5)), ['万事通']) == ''
+
+
+def test_ui_target_name_uses_fast_path_when_names_given():
+    calls = []
+
+    task = SimpleNamespace(
+        TARGET_NAME_DIRECT=True,
+        TARGET_NAME_SCALES=(2, 3),
+        TARGET_NAME_SCORE=0.5,
+        O_TARGET_NAME=object(),
+        ui_target_name_rec=lambda names: '幽灵',
+        ui_target_name_direct=lambda: calls.append('direct') or '陵鱼',
+    )
+
+    assert SimpleBattle.ui_target_name(task, names=['幽灵']) == '幽灵'
+    assert calls == []
+
+
+def test_ui_target_name_falls_back_to_direct_only():
+    calls = []
+    task = SimpleNamespace(
+        TARGET_NAME_DIRECT=True,
+        ui_target_name_direct=lambda: calls.append('direct') or '',
+    )
+
+    assert SimpleBattle.ui_target_name(task) == ''
+    assert calls == ['direct']

@@ -8,7 +8,7 @@ from tasks.YuwaiMimang.script_task import ScriptTask
 def _task(attackable=True, name=''):
     return SimpleNamespace(
         ui_target_attackable=lambda image=None: attackable,
-        ui_target_name=lambda: name,
+        ui_target_name=lambda names=None: name,
         ocr_name_match=ScriptTask.ocr_name_match,
     )
 

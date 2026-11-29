@@ -147,7 +147,7 @@ def test_run_yield_schedules_immediate_resume():
 def test_battle_target_ok_rejects_player():
     task = SimpleNamespace(
         ui_target_attackable=lambda image=None: True,
-        ui_target_name=lambda: '路过玩家',
+        ui_target_name=lambda names=None: '路过玩家',
         ocr_name_match=ScriptTask.ocr_name_match,
     )
     assert ScriptTask.battle_target_ok(task, ['修仙小妖', '修仙刀手']) is False
@@ -156,7 +156,7 @@ def test_battle_target_ok_rejects_player():
 def test_battle_target_ok_accepts_monster():
     task = SimpleNamespace(
         ui_target_attackable=lambda image=None: True,
-        ui_target_name=lambda: '修仙小妖',
+        ui_target_name=lambda names=None: '修仙小妖',
         ocr_name_match=ScriptTask.ocr_name_match,
     )
     assert ScriptTask.battle_target_ok(task, ['修仙小妖', '修仙刀手']) is True

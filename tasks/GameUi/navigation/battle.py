@@ -32,6 +32,7 @@ WorldBoss 与域外迷窟都用它，素材与规则统一放在 GameUi 里，�
 import time
 from typing import Callable
 
+from module.atom.ocr import RuleOcr
 from module.base.timer import Timer
 from module.logger import logger
 from tasks.Battle.attack import BattleAttack
@@ -42,13 +43,47 @@ from tasks.GameUi.core.ocr import OcrHelpers
 from tasks.base_task import BaseTask
 
 
+def _log_target_name(task, text: str) -> None:
+    """同一目标会被反复 OCR，只在名字变化时写 INFO，其余留 DEBUG"""
+    if not text:
+        return
+    if getattr(task, '_target_name_logged', None) != text:
+        logger.attr('Target name', text)
+        task._target_name_logged = text
+    else:
+        logger.debug('[Target name] %s', text)
+
+
 class SimpleBattle(BattleAttack, BaseTask, GameUiAssets):
     # 目标名识别：灰度放大倍数与置信度下限（彩色描边字要整行放大才读得出来）
     TARGET_NAME_SCALES = (2, 3)
     TARGET_NAME_SCORE = 0.5
-    # 目标名读取先走「原图直接检测框识别」，读不到再退回彩色描边字路径。
-    # 真机实测直接识别更准（见 ui_target_name 的说明）；要退回老路径把它设 False。
+    # 目标名读取优先 rec-only 快路径（给了白名单时），失败再走原图直接检测。
+    # 真机实测直接识别更准；要跳过直接检测把它设 False。
     TARGET_NAME_DIRECT = True
+
+    # 目标名字体颜色过滤：红字是可攻击目标，白字是不可攻击目标。
+    # 截图是 RGB；HSV 的 H 为 0-179，红色跨 0 度，所以拆成两段；白色用低饱和高亮。
+    TARGET_NAME_COLOR_FILTER = {
+        'method': 'HSV',
+        'ranges': (
+            ((0, 80, 80), (12, 255, 255)),
+            ((168, 80, 80), (180, 255, 255)),
+            ((0, 0, 170), (180, 45, 255)),
+        ),
+        'binary': True,
+    }
+    # 已知目标名时的快速路径：颜色掩膜后只做单行识别，不跑检测模型。
+    # 真机两张图实测 10~13ms，而 detect_and_ocr 约 270ms。
+    TARGET_NAME_REC_MIN_SCORE = 0.8
+    TARGET_NAME_REC_MAX_LEN = 12
+    # 与 O_TARGET_NAME 同 ROI 的颜色过滤版；业务规则不直接改生成出来的 assets.py。
+    O_TARGET_NAME_COLOR = RuleOcr(
+        roi=tuple(GameUiAssets.O_TARGET_NAME.roi),
+        area=tuple(GameUiAssets.O_TARGET_NAME.area),
+        mode="Full", method="Default", keyword="",
+        name="target_name_color", color_filter=TARGET_NAME_COLOR_FILTER,
+    )
 
     # 锁定目标的切换节奏：每次点完「目标」停一下，等界面刷新
     TARGET_LOCK_SWITCH_INTERVAL = 0.5
@@ -60,35 +95,82 @@ class SimpleBattle(BattleAttack, BaseTask, GameUiAssets):
     RELOCK_POSITION_CHECK_SECONDS = 60
 
     def ui_target_name(self, scales: tuple = None, min_score: float = None,
-                       close_menu: bool = False) -> str:
+                       close_menu: bool = False, names: list = None) -> str:
         """
         读取当前锁定目标的名称，读不到返回空串
 
-        两条路，先走 1、读不到再用 2：
+        两条路，按顺序尝试：
 
-        1. `ui_target_name_direct()`：原图里直接检测文字框再拼串（**默认**）；
-        2. `ocr_color_name()`：ROI 转灰度 -> 放大 2x/3x -> 整行识别（彩色描边字的兜底）。
+        0. `ui_target_name_rec()`：已知目标名白名单时，颜色掩膜后只做单行识别（最快，约 10ms）；
+        1. `ui_target_name_direct()`：原图里直接检测文字框再拼串。
 
-        2026-11-05 真机 11 帧对照（帝玉岭/沙狱）：直接识别 11/11 全对，
-        彩色名路径错 2 帧（「沙王」->「沙主」/「沙玉」、「幽灵」->「幽灵7」）——
-        它把整块 ROI（右侧还带着怪物身体/血条）一起缩放后整行识别，插值会把细笔画糊掉。
-        彩色名路径保留作兜底：真正的彩色描边字（WorldBoss 的「妖化蟹将」）它更稳。
+        2026-11-05 真机 11 帧对照（帝玉岭/沙狱）：直接识别 11/11 全对。
+        颜色过滤只用于快路径的掩膜；不再走彩色检测/灰度兜底，避免一次失败多花约 270ms。
 
-        :param scales: 兜底路径的放大倍数
-        :param min_score: 兜底路径的置信度下限
+        :param scales: 兼容旧调用，当前未使用
+        :param min_score: 兼容旧调用，当前未使用
         :param close_menu: True 时先收起右上角菜单，避免菜单遮挡目标名；
                            默认 False，由调用方保证菜单状态
+        :param names: 已知目标名白名单；给出时才启用最快的 rec-only 路径
         """
         if close_menu:
             self.ui_close_menu()
+        if names:
+            fast = self.ui_target_name_rec(names)
+            if fast:
+                return fast
         if self.TARGET_NAME_DIRECT:
-            text = self.ui_target_name_direct()
-            if text:
-                return text
-        return self.ocr_color_name(self.O_TARGET_NAME,
-                                   scales=scales or self.TARGET_NAME_SCALES,
-                                   min_score=min_score if min_score is not None
-                                   else self.TARGET_NAME_SCORE)
+            return self.ui_target_name_direct()
+        return ''
+
+    def ui_target_name_rec(self, names: list = None) -> str:
+        """
+        已知目标名白名单时的快速读取：颜色掩膜 -> 只做单行识别（不跑 det）
+
+        和 detect_and_ocr 的区别：ROI 固定、只有一行目标名，检测模型是纯开销；
+        rec-only 在真机两张图上都是对的，耗时约 10ms（detect 约 270ms）。
+        结果必须能在白名单里匹配上才采用，否则返回空串交给完整路径，
+        避免把背景误读成名字。
+
+        :param names: 目标名白名单
+        :return: 匹配到的规范名称，未匹配返回空串
+        """
+        if not names:
+            return ''
+        image = self.device.image if self.exist_image() else None
+        if image is None:
+            return ''
+        rule = getattr(self, 'O_TARGET_NAME_COLOR', None)
+        if rule is None:
+            rule = getattr(self, 'O_TARGET_NAME', None)
+        if rule is None:
+            return ''
+        roi = tuple(int(v) for v in getattr(rule, 'roi', ()))
+        if len(roi) != 4:
+            return ''
+        crop = rule.crop(image, roi)
+        if crop is None or getattr(crop, 'size', 0) == 0:
+            return ''
+        try:
+            text, score = rule.model.ocr_single_line(rule.pre_process(crop))
+        except Exception as e:
+            logger.debug(f'Fast target name OCR failed: {e}')
+            return ''
+        text = str(text).strip() if text is not None else ''
+        score = float(score) if score is not None else 0.0
+        if score != score:  # nan
+            score = 0.0
+        min_score = float(getattr(self, 'TARGET_NAME_REC_MIN_SCORE', 0.8))
+        max_len = int(getattr(self, 'TARGET_NAME_REC_MAX_LEN', 12))
+        if not text or len(text) > max_len or score < min_score:
+            logger.debug(f'Fast target name skipped: [{text}] ({score:.2f})')
+            return ''
+        matched = OcrHelpers.ocr_name_pick(text, names)
+        if matched:
+            _log_target_name(self, matched)
+            return matched
+        logger.debug(f'Fast target name miss: [{text}] ({score:.2f})')
+        return ''
 
     def ui_target_name_direct(self) -> str:
         """
@@ -105,13 +187,7 @@ class SimpleBattle(BattleAttack, BaseTask, GameUiAssets):
             return ''
         text = ''.join(item.ocr_text for item in
                        self.O_TARGET_NAME.detect_and_ocr(image, logDisplay=False))
-        if text:
-            # 同一目标会被反复 OCR，只在名字变化时写 INFO，其余留 DEBUG
-            if getattr(self, '_target_name_logged', None) != text:
-                logger.attr('Target name', text)
-                self._target_name_logged = text
-            else:
-                logger.debug('[Target name] %s', text)
+        _log_target_name(self, text)
         return text
 
     def ui_lock_target(self, interval: float = None) -> bool:
@@ -172,7 +248,7 @@ class SimpleBattle(BattleAttack, BaseTask, GameUiAssets):
                 continue
             if not names:
                 return True
-            name = self.ui_target_name()
+            name = self.ui_target_name(names=names)
             if name and any(self.ocr_name_match(name, expected) for expected in names):
                 return True
             # 只保留「指定了白名单但锁到别的目标」这条关键信息
@@ -203,7 +279,7 @@ class SimpleBattle(BattleAttack, BaseTask, GameUiAssets):
         if not self.ui_target_attackable(image=image):
             return False
         if names:
-            name = self.ui_target_name()
+            name = self.ui_target_name(names=names)
             if name and not any(self.ocr_name_match(name, expected) for expected in names):
                 logger.warning(f'锁着的目标变成 [{name}]，不在白名单 {names}，停止放技能')
                 return False
@@ -367,7 +443,7 @@ class SimpleBattle(BattleAttack, BaseTask, GameUiAssets):
                         logger.info('Target locked' if action is None
                                     else f'Target locked, action is {need_text}')
                         return True
-                    name = self.ui_target_name(scales=name_scales, min_score=name_score)
+                    name = self.ui_target_name(scales=name_scales, min_score=name_score, names=names)
                     if any(OcrHelpers.ocr_name_match(name, expected) for expected in names):
                         logger.debug(f'Target locked and matched: {name}')
                         return True

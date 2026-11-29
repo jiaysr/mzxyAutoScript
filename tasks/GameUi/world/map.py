@@ -21,6 +21,7 @@ from datetime import datetime
 from difflib import SequenceMatcher
 from time import sleep
 
+from module.atom.ocr import RuleOcr
 from module.base.timer import Timer
 from module.logger import logger
 from tasks.GameUi.assets import GameUiAssets
@@ -76,6 +77,21 @@ class MapNavigation(BaseTask, GameUiAssets):
 
     # 最近一次成功解析的位置（用于 OCR 漏掉分隔符时的坐标拆分消歧，见 map_split_digits）
     _last_map_location = None
+
+    # 当前位置是固定白色文字；快路径只保留白字，做单行识别，不跑文本框检测。
+    MAP_LOCATION_COLOR_FILTER = {
+        'method': 'HSV',
+        'ranges': (((0, 0, 170), (180, 45, 255)),),
+        'binary': True,
+    }
+    MAP_LOCATION_REC_MIN_SCORE = 0.8
+    MAP_LOCATION_REC_MAX_LEN = 32
+    O_MAP_LOCATION_COLOR = RuleOcr(
+        roi=tuple(GameUiAssets.O_MAP_LOCATION.roi),
+        area=tuple(GameUiAssets.O_MAP_LOCATION.area),
+        mode="Full", method="Default", keyword="",
+        name="map_location_color", color_filter=MAP_LOCATION_COLOR_FILTER,
+    )
 
     # ------------------------------------------------------------------ 地点识别
     @classmethod
@@ -142,6 +158,39 @@ class MapNavigation(BaseTask, GameUiAssets):
             best = min(candidates, key=lambda c: abs(len(str(c[0])) - len(str(c[1]))))
         return name, best[0], best[1]
 
+    def map_current_location_text_fast(self, image) -> str:
+        """
+        当前位置快路径：白色文字掩膜后只做单行识别，不跑检测模型
+
+        右上角地点/坐标是固定白色文字且只有一行；detect_and_ocr 的检测框和
+        224x224 方形放大是纯开销。识别结果仍交给 map_parse_location 校验，
+        解析失败就走原来的完整识别，不改变最终语义。
+        """
+        rule = getattr(self, 'O_MAP_LOCATION_COLOR', None)
+        if rule is None:
+            return ''
+        roi = tuple(int(v) for v in getattr(rule, 'roi', ()))
+        if len(roi) != 4:
+            return ''
+        crop = rule.crop(image, roi)
+        if crop is None or getattr(crop, 'size', 0) == 0:
+            return ''
+        try:
+            text, score = rule.model.ocr_single_line(rule.pre_process(crop))
+        except Exception as e:
+            logger.debug(f'Fast map location OCR failed: {e}')
+            return ''
+        text = str(text).strip() if text is not None else ''
+        score = float(score) if score is not None else 0.0
+        if score != score:  # nan
+            score = 0.0
+        min_score = float(getattr(self, 'MAP_LOCATION_REC_MIN_SCORE', 0.8))
+        max_len = int(getattr(self, 'MAP_LOCATION_REC_MAX_LEN', 32))
+        if not text or len(text) > max_len or score < min_score:
+            logger.debug(f'Fast map location skipped: [{text}] ({score:.2f})')
+            return ''
+        return text
+
     def map_current_location(self, image=None):
         """
         读取主页面右上角当前地点与坐标
@@ -151,6 +200,13 @@ class MapNavigation(BaseTask, GameUiAssets):
         if image is None:
             self.screenshot()
             image = self.device.image
+        # 先走白色文字 rec-only 快路径；解析失败再用完整检测兜底。
+        fast_text = self.map_current_location_text_fast(image)
+        location = self.map_parse_location(fast_text, hint=self._last_map_location) if fast_text else None
+        if location is not None:
+            logger.attr('Map current location', f'{fast_text} -> {location} (fast)')
+            self._last_map_location = location
+            return location
         results = self.O_MAP_LOCATION.detect_and_ocr(image, logDisplay=False)
         text = ''.join(item.ocr_text for item in results)
         location = self.map_parse_location(text, hint=self._last_map_location)
