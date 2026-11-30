@@ -38,9 +38,11 @@ class WorldTask(ConfigBase):
 
     两个 NPC（世界之巅守门人 / 世界之巅任务榜）固定在域外灵岛，
     地图名写死在代码里（`ScriptTask.WORLD_TASK_MAP`），不做成配置。
-    窗口是游戏固定的开门时间，不进配置（见 tasks/WorldTask/schedule.py）；
-    注意 server_update / delay_date 对本任务不生效：排期由脚本按窗口自己算，
-    写入时走 server=False（见 script_task.schedule_next_run）。
+    窗口是游戏固定的开门时间（见 tasks/WorldTask/schedule.py）；
+    server_update != 09:00:00 时，按 delay_date 天后的设定时间排期，
+    设定时间不在 [09:00, 24:00) 内时自动改为 09:00；
+    server_update == 09:00:00 时走正常间隔排期。
+    写入时走 server=False，避免通用排期逻辑覆盖（见 script_task.schedule_next_run）。
     """
     scheduler: Scheduler = Field(default_factory=Scheduler)
     world_task_config: WorldTaskConfig = Field(default_factory=WorldTaskConfig)

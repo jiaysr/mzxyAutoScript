@@ -1,18 +1,17 @@
-# This Python file uses the following encoding: utf-8
+# -*- coding: utf-8 -*-
 """
 世界任务排期：开放世界每天 09:00 开门、24:00 关门
 
-游戏里的开放世界不是全天开放的，所以这个任务的排期必须落在窗口内：
+- server_update != 09:00:00：正常结束后强制排到当前日期 + delay_date（默认 1 天）
+  的设定时间；设定时间在 [09:00, 24:00) 外时自动改为 09:00。
+- server_update == 09:00:00：走正常时间设置，即当前时刻 + 成功/失败间隔后再夹进窗口。
+- 被提前叫醒（手动运行、别的任务 task_call）而窗口没开：排到当天设置的时间；
+  设置的时间不在开放窗口内则排到当天 09:00，不做任何游戏内操作。
 
-- 正常结束：下次 = 现在 + 成功/失败间隔（默认各 1 天），再夹进窗口；
-- 被提前叫醒（手动运行、别的任务 task_call）而窗口没开：直接排到最近的一次 09:00，
-  不做任何游戏内操作。
-
-这里只放纯函数，不依赖设备/配置，方便直接跑单测（tests/test_world_task_schedule.py）。
-窗口是游戏固定的开门时间，将来真要改成可配置，改 OPEN_HOUR / CLOSE_HOUR 即可。
+这里只放纯函数，不依赖设备/配置，方便直接跑单测。
 """
 import random
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 
 # 开放世界开放时段：[09:00, 24:00)
 OPEN_HOUR = 9
@@ -32,6 +31,19 @@ def minute_of_day(moment: datetime) -> int:
 def in_open_world(moment: datetime) -> bool:
     """这一刻开放世界开没开门"""
     return WINDOW_START_MINUTE <= minute_of_day(moment) < WINDOW_END_MINUTE
+
+
+def time_in_open_world(value: time) -> bool:
+    """配置的时刻是否在开放窗口内，09:00 生效，24:00 不在窗口内"""
+    minute = value.hour * 60 + value.minute
+    return WINDOW_START_MINUTE <= minute < WINDOW_END_MINUTE
+
+
+def normalize_server_update(server_update: time) -> time:
+    """开放窗口外的时间统一改为 09:00，窗口内保持原值"""
+    if time_in_open_world(server_update):
+        return server_update
+    return time(hour=OPEN_HOUR)
 
 
 def open_world_start(moment: datetime, next_day: bool = False) -> datetime:
@@ -62,5 +74,35 @@ def clamp_to_open_world(moment: datetime, float_seconds: int = 0) -> datetime:
 
 
 def next_run_after(start: datetime, interval: timedelta, float_seconds: int = 0) -> datetime:
-    """start + interval，再夹进开放世界时段（间隔取 1 天即「每天一次」）"""
+    """start + interval，再夹进开放世界时段（保留给其它调用方使用）"""
     return clamp_to_open_world(start + interval, float_seconds=float_seconds)
+
+
+def run_at_server_update(moment: datetime, server_update: time,
+                         float_seconds: int = 0) -> datetime:
+    """moment 当天按 server_update 排期；开放窗口外自动改为 09:00"""
+    normalized = normalize_server_update(server_update)
+    candidate = datetime.combine(moment.date(), normalized)
+    # 与原有规则一致：只有被调整到 09:00 时才使用 float_time 随机后移。
+    if normalized != server_update and float_seconds > 0:
+        candidate += timedelta(seconds=random.randint(0, min(int(float_seconds), WINDOW_SECONDS - 1)))
+    return candidate
+
+
+def next_run_at_server_update(moment: datetime, server_update: time,
+                              delay_date: int = 1, float_seconds: int = 0) -> datetime:
+    """当前日期 + delay_date 天后，按 server_update 运行；窗口外自动改为 09:00"""
+    return run_at_server_update(moment + timedelta(days=delay_date),
+                                server_update, float_seconds)
+
+
+def next_world_task_run(moment: datetime, server_update: time, interval: timedelta,
+                        delay_date: int = 1, float_seconds: int = 0) -> datetime:
+    """
+    世界任务排期：
+    - 09:00:00 是默认值，走正常间隔排期；
+    - 其它时间强制使用 delay_date 天后的设定时间，窗口外自动改为 09:00。
+    """
+    if server_update == time(hour=9):
+        return next_run_after(moment, interval, float_seconds)
+    return next_run_at_server_update(moment, server_update, delay_date, float_seconds)

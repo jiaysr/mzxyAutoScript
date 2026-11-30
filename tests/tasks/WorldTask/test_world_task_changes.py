@@ -276,3 +276,170 @@ def test_blind_check_counter_resets_when_hud_comes_back():
     assert fake._blind_escapes == 0
     fake.hud = False
     assert ScriptTask.fight_blind_check(fake) == ScriptTask.BLIND_OK   # 重新从第 1 轮数
+
+
+# ---------------------------------------------------------------- 15 分钟任务页核对
+class FakeCheckTimer:
+    def __init__(self, due=False):
+        self.due = due
+        self.resets = 0
+
+    def reached(self):
+        return self.due
+
+    def reset(self):
+        self.due = False
+        self.resets += 1
+
+
+class FakeCompletionState:
+    TASK_CHECK_TIMEOUT = 900
+    reset_task_check_timer = ScriptTask.reset_task_check_timer
+    record_task_completed = ScriptTask.record_task_completed
+    task_check_due = ScriptTask.task_check_due
+
+    def __init__(self):
+        self.completed_tasks = []
+        self._task_check_timer = FakeCheckTimer()
+
+
+def test_task_check_timeout_is_fifteen_minutes():
+    assert ScriptTask.TASK_CHECK_TIMEOUT == 15 * 60
+
+
+def test_new_completion_prompt_resets_timer_only_once():
+    fake = FakeCompletionState()
+
+    assert ScriptTask.record_task_completed(fake, '木料之争') is True
+    assert fake.completed_tasks == ['木料之争']
+    assert fake._task_check_timer.resets == 1
+
+    assert ScriptTask.record_task_completed(fake, '木料之争') is False
+    assert fake._task_check_timer.resets == 1
+
+
+def test_verify_current_task_marks_done_and_resets_timer():
+    fake = SimpleNamespace(
+        TASK_CHECK_TIMEOUT=900,
+        completed_tasks=[],
+        open_task_page=lambda: True,
+        find_task_page_row=lambda name: (name, '完成', 900, 100),
+        close_task_page=lambda: True,
+        reset_task_check_timer=lambda: None,
+    )
+    resets = []
+    fake.reset_task_check_timer = lambda: resets.append(True)
+
+    assert ScriptTask.verify_current_task_completion(fake, '木料之争') is True
+    assert fake.completed_tasks == ['木料之争']
+    assert resets == [True]
+
+
+def test_verify_current_task_keeps_pending_and_resets_timer():
+    fake = SimpleNamespace(
+        TASK_CHECK_TIMEOUT=900,
+        completed_tasks=[],
+        open_task_page=lambda: True,
+        find_task_page_row=lambda name: (name, '进行中', 900, 100),
+        close_task_page=lambda: True,
+        reset_task_check_timer=lambda: None,
+    )
+    resets = []
+    fake.reset_task_check_timer = lambda: resets.append(True)
+
+    assert ScriptTask.verify_current_task_completion(fake, '木料之争') is False
+    assert fake.completed_tasks == []
+    assert resets == [True]
+
+
+def test_fight_stop_reason_requests_task_page_check_when_due():
+    fake = SimpleNamespace(
+        task_completed=lambda name: False,
+        task_check_due=lambda: True,
+    )
+    assert ScriptTask.fight_stop_reason(fake, '兽毛之争', (226, 375)) == 'check_task'
+
+
+class FakeGatherWatchdog:
+    def __init__(self):
+        self.due_checks = 0
+        self.verified = []
+        self.device = SimpleNamespace(sleep=lambda seconds: None)
+
+    def task_completed(self, name):
+        return False
+
+    def task_check_due(self):
+        self.due_checks += 1
+        return self.due_checks >= 2
+
+    def verify_current_task_completion(self, name):
+        self.verified.append(name)
+        return True
+
+    def ui_ensure_target_locked(self, **kwargs):
+        return False
+
+
+def test_gather_loop_uses_task_page_check_instead_of_fixed_timeout():
+    fake = FakeGatherWatchdog()
+    assert ScriptTask.gather_until_complete(fake, '木料之争') is True
+    assert fake.verified == ['木料之争']
+    assert fake.due_checks == 2
+
+
+class FakeFightWatchdog:
+    FIGHT_DRIFT_CHECK = 5.0
+    fight_stop_reason = ScriptTask.fight_stop_reason
+
+    def __init__(self):
+        self.due_checks = 0
+        self.battle_timeouts = []
+        self.verified = []
+        self._target_name_cache = None
+
+    def battle_preset(self):
+        return 'default'
+
+    def battle_plan_slots(self, preset=None):
+        return [0]
+
+    def battle_use_normal_attack(self):
+        return False
+
+    def task_completed(self, name):
+        return False
+
+    def task_check_due(self):
+        self.due_checks += 1
+        return self.due_checks >= 2
+
+    def ui_ensure_target_locked(self, **kwargs):
+        return True
+
+    def fight_target_text(self, target):
+        return '野兽'
+
+    def fight_target_ok(self, target, image=None):
+        return True
+
+    def fight_drifted(self, position):
+        return False
+
+    def verify_current_task_completion(self, name):
+        self.verified.append(name)
+        return True
+
+    def battle_skill_loop(self, slots, check_stop=None, target_check=None,
+                          include_attack=None, timeout=None):
+        self.battle_timeouts.append(timeout)
+        return check_stop()
+
+
+def test_normal_fight_has_no_fixed_timeout_and_can_be_interrupted_for_check():
+    fake = FakeFightWatchdog()
+    assert ScriptTask.fight_until_complete(
+        fake, '兽毛之争', '野兽', (226, 375), 'bottom_right'
+    ) is True
+    assert fake.battle_timeouts == [None]
+    assert fake.verified == ['兽毛之争']

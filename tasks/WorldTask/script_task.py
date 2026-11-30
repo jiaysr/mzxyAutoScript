@@ -39,9 +39,11 @@
 坐标动了 = 点中了、人物在走过去；坐标不动、对话框也不出 = 这一下没生效，重试。
 
 排期（与玩法无关，先看这里）：
-- 下次运行时间 = 现在 + 成功/失败间隔，再夹进开放世界时段（09:00-24:00），见 schedule.py；
-- 写入走 server=False：默认路径在 server_update != 09:00 时会把时间整体覆盖掉；
-- 被手动运行 / 别的任务 task_call 提前叫醒而门没开时，只重排到最近一次开门，不碰游戏。
+- server_update != 09:00:00：下次 = 当前日期 + delay_date（默认 1 天）的设定时间；
+  设定时间在 [09:00, 24:00) 内时直接使用，否则自动改为 09:00；
+- server_update == 09:00:00：走正常时间设置（现在 + 成功/失败间隔，再夹进窗口）；
+- 写入走 server=False，避免通用排期逻辑覆盖这里算好的时间；
+- 被手动运行 / 别的任务 task_call 提前叫醒而门没开时，排到当天设置的时间，不碰游戏。
 
 NPC 素材（tasks/WorldTask/res/，标注工具录制）：
 - 点位 C_NPC_GATE_POINT / C_NPC_DELIVER_POINT 是按「小地图视口在右上角」录的，所以点之前必须先 map_pan_to_corner('top_right')；
@@ -68,7 +70,8 @@ from tasks.GameUi.game_ui import GameUi
 from tasks.GameUi.pages.page import page_main, page_task
 from tasks.WorldTask.assets import WorldTaskAssets
 from tasks.WorldTask.monitor import TaskCompleteMonitor
-from tasks.WorldTask.schedule import clamp_to_open_world, in_open_world, next_run_after
+from tasks.WorldTask.schedule import (in_open_world, next_world_task_run,
+                                      run_at_server_update)
 
 
 class ScriptTask(GameUi, WorldTaskAssets, AutoTaskAssets):
@@ -135,9 +138,11 @@ class ScriptTask(GameUi, WorldTaskAssets, AutoTaskAssets):
     FIGHT_DRIFT_CHECK = 5.0          # 打怪时每隔几秒查一次坐标
     FIGHT_DRIFT_TOLERANCE = 12       # 偏离打架位超过这个格数就回点位
     FIGHT_TRAVEL_TIMEOUT = 90        # 走过去 / 回点位的超时
-    FIGHT_TIMEOUT = 600              # 单个任务打怪阶段的超时
+    # 进入世界之巅后，15 分钟没有新的完成提示就主动打开任务页核对当前任务。
+    # 核对后无论完成与否都重新计时，避免漏提示时无限空转。
+    TASK_CHECK_TIMEOUT = 15 * 60
     # 打怪时「右上角 HUD 看不见」连续这么多轮就判定被遮挡，主动脱困
-    # （真机 2026-11-15：被打死但死亡弹窗没识别到，界面被压暗，机器人空转到 FIGHT_TIMEOUT）
+    # （真机 2026-11-15：被打死但死亡弹窗没识别到，界面被压暗，机器人持续等刷新）
     BLIND_ROUNDS = 2
     # 连续几次脱困都没把界面救回来就放弃这个任务（别再空转）
     BLIND_ESCAPE_LIMIT = 3
@@ -205,9 +210,10 @@ class ScriptTask(GameUi, WorldTaskAssets, AutoTaskAssets):
         # 任务完成提示监测：接任务时 start()、接取的任务全部完成时 stop()
         self.task_monitor = TaskCompleteMonitor(self.I_TASK_COMPLETE_PREFIX,
                                                 self.O_CHAT_SYSTEM_LINE)
-        self.completed_tasks: list = []   # 监测到的「已完成」任务名
+        self.completed_tasks: list = []   # 监测到或任务页确认的「已完成」任务名
         self.accepted_tasks: list = []    # 本次接取到的任务名
         self.camp = None                  # 世界之巅阵营（进场时按出生点判断）
+        self._task_check_timer = None     # 进图后启动；收到完成提示时重置
         # 逐行识别用的 OCR 引擎（rec-only 比整块 detect 快 4 倍以上）
         from module.ocr.models import get_local_ocr_model
         self._ocr = get_local_ocr_model()
@@ -229,9 +235,7 @@ class ScriptTask(GameUi, WorldTaskAssets, AutoTaskAssets):
         image = super().screenshot()
         if self.task_monitor.enabled:
             for name in self.task_monitor.detect(image):
-                if name not in self.completed_tasks:
-                    self.completed_tasks.append(name)
-                logger.info(f'任务完成提示：{name}')
+                self.record_task_completed(name)
             if self.all_tasks_completed():
                 logger.info('接取的任务已全部完成')
                 self.task_monitor.stop()
@@ -529,6 +533,8 @@ class ScriptTask(GameUi, WorldTaskAssets, AutoTaskAssets):
 
         :param statuses: 已经读过的任务页状态（不传就自己去读一次）
         """
+        # 所有调用路径到这里时都已经确认进入世界之巅，从这一刻开始核对计时。
+        self.start_task_check_timer()
         if not self.run_world_peak_tasks(statuses=statuses):
             logger.warning('世界之巅里的任务没做完，先不重启交付')
             return False
@@ -913,10 +919,67 @@ class ScriptTask(GameUi, WorldTaskAssets, AutoTaskAssets):
 
     # ---------------------------------------------------------------- 世界之巅：做任务
     def task_completed(self, name: str) -> bool:
-        """监测到的完成提示里有没有这个任务"""
+        """监测到或任务页确认的完成记录里有没有这个任务"""
         if not name:
             return False
         return any(self.task_name_match(text, name) for text in self.completed_tasks)
+
+    def record_task_completed(self, name: str) -> bool:
+        """记录一次新的完成提示；只在确实新增时重置 15 分钟计时"""
+        if not name or name in self.completed_tasks:
+            return False
+        self.completed_tasks.append(name)
+        logger.info(f'任务完成提示：{name}')
+        self.reset_task_check_timer()
+        return True
+
+    def start_task_check_timer(self) -> None:
+        """进入世界之巅、开始做任务时，从 0 启动 15 分钟核对计时"""
+        self._task_check_timer = Timer(self.TASK_CHECK_TIMEOUT).start()
+        logger.info(f'任务完成核对计时已启动（{self.TASK_CHECK_TIMEOUT:.0f} 秒）')
+
+    def reset_task_check_timer(self) -> None:
+        """收到完成提示或完成一次任务页核对后，重新从 0 计时"""
+        timer = getattr(self, '_task_check_timer', None)
+        if timer is not None:
+            timer.reset()
+
+    def task_check_due(self) -> bool:
+        """是否已经 15 分钟没有收到新的完成提示"""
+        timer = getattr(self, '_task_check_timer', None)
+        return timer is not None and timer.reached()
+
+    def verify_current_task_completion(self, name: str) -> bool:
+        """
+        主动打开任务页核对当前任务是否完成。
+
+        完成：写入完成记录并返回 True，调用方进入下一个任务。
+        未完成/读不到：返回 False，调用方继续当前任务。
+        两种情况都会关闭任务页并重置 15 分钟计时。
+        """
+        logger.warning(f'{self.TASK_CHECK_TIMEOUT:.0f} 秒没有收到完成提示，'
+                       f'打开任务页核对 [{name}]')
+        try:
+            if not self.open_task_page():
+                logger.warning('任务页没打开，本次无法核对，稍后重试')
+                return False
+            row = self.find_task_page_row(name)
+            if row is None:
+                logger.warning(f'任务页里没找到 [{name}]，本次无法核对，稍后重试')
+                return False
+            if '完成' in row[1]:
+                if name not in self.completed_tasks:
+                    self.completed_tasks.append(name)
+                logger.info(f'任务页确认 [{name}] 已完成，进入下一个任务')
+                return True
+            logger.warning(f'任务页显示 [{name}] 状态 [{row[1]}]，'
+                           '继续当前任务并重新计时')
+            return False
+        finally:
+            try:
+                self.close_task_page()
+            finally:
+                self.reset_task_check_timer()
 
     def open_task_page(self, timeout: float = 30) -> bool:
         """打开任务页（左侧栏「任务」）"""
@@ -1119,19 +1182,24 @@ class ScriptTask(GameUi, WorldTaskAssets, AutoTaskAssets):
         logger.warning(f'走到 {position} 超时')
         return False
 
-    def gather_until_complete(self, name: str, timeout: float = 600) -> bool:
+    def gather_until_complete(self, name: str) -> bool:
         """
         循环采集直到任务完成
 
         玩法（真机确认）：切目标直到锁到一个「采集」动作的目标（**不校验名称**）
         -> 点右下角动作按钮（采集）-> 按钮从「采集」变回「攻击」= 这份采完了
         -> 继续锁下一个，直到聊天栏报「任务完成」。
+
+        15 分钟没有完成提示时，由 verify_current_task_completion 主动核对任务页；
+        未完成就重置计时并继续，不再使用固定的 10 分钟失败超时。
         """
         logger.hr(f'采集直到 [{name}] 完成', level=2)
-        timer = Timer(timeout).start()
         count = 0
-        while not timer.reached():
+        while True:
             if self.task_completed(name):
+                logger.info(f'[{name}] 已完成，共采集 {count} 次')
+                return True
+            if self.task_check_due() and self.verify_current_task_completion(name):
                 logger.info(f'[{name}] 已完成，共采集 {count} 次')
                 return True
 
@@ -1156,8 +1224,6 @@ class ScriptTask(GameUi, WorldTaskAssets, AutoTaskAssets):
                 if lost():
                     break
                 self.device.sleep(0.3)
-        logger.warning(f'采集 [{name}] 超时')
-        return False
 
     def run_gather_task(self, name: str, position: tuple) -> bool:
         """
@@ -1334,7 +1400,7 @@ class ScriptTask(GameUi, WorldTaskAssets, AutoTaskAssets):
         真机 2026-11-15（世界之巅 兽毛之争）：角色再次阵亡但这次死亡弹窗没被
         `I_DEATH_DIALOG` 认出来，屏幕被压暗 —— 地点 OCR 读空、菜单开关认不到、
         锁定图标也认不到。当时 `lock_timeout=None` 的「等刷新」永不过期，
-        机器人就这样空转 7 分半，直到 `FIGHT_TIMEOUT` 才收工，当天其它世界任务一起垮。
+        机器人就这样空转 7 分半，当天其它世界任务一起垮。
 
         连续 `BLIND_ROUNDS` 轮看不见就：
         1. 点通用关闭按钮（返回/绿X/紫X）把遮挡关掉；
@@ -1438,11 +1504,14 @@ class ScriptTask(GameUi, WorldTaskAssets, AutoTaskAssets):
         打怪循环的停止条件（每轮都被调用，所以查坐标要按 5 秒节流）
 
         - 任务完成提示出现 -> 'complete'
+        - 15 分钟没有完成提示 -> 'check_task'（外层打开任务页核对）
         - 每 5 秒查一次坐标，偏离打架位 -> 'drift'（外层回点位后接着打）
         """
         if self.task_completed(task_name):
             logger.info(f'[{task_name}] 已完成')
             return 'complete'
+        if self.task_check_due():
+            return 'check_task'
         if self.fight_drift_timer.reached():
             self.fight_drift_timer.reset()
             if self.fight_drifted(position):
@@ -1461,8 +1530,9 @@ class ScriptTask(GameUi, WorldTaskAssets, AutoTaskAssets):
         所以目标死了不用补锁、直接重新锁下一只；技能按任务「战斗配置」里的预设放。
 
         :param target: 目标名，可以是多个（list / 逗号分隔，锁到任意一只都算）
-        :param lock_timeout: 多久一直锁不到目标就放弃（None = 一定要打到达成/超时）
-        :param timeout: 这一段最多打多久（None = FIGHT_TIMEOUT）；刷掉落时传短时段
+        :param lock_timeout: 多久一直锁不到目标就放弃（None = 一直等刷新）
+        :param timeout: 这一段最多打多久；普通任务不设阶段上限，由 15 分钟任务页核对兜底，
+                       刷掉落时传短时段
         :return: 任务完成返回 True
         """
         target_text = self.fight_target_text(target)
@@ -1474,12 +1544,17 @@ class ScriptTask(GameUi, WorldTaskAssets, AutoTaskAssets):
             logger.warning('没识别到可释放的技能位，只点普通攻击')
 
         self.fight_drift_timer = Timer(self.FIGHT_DRIFT_CHECK).start()
-        timer = Timer(self.FIGHT_TIMEOUT if timeout is None else timeout).start()
+        timer = Timer(timeout).start() if timeout is not None else None
         lock_timer = None
-        while not timer.reached():
+        while timer is None or not timer.reached():
             if self.task_completed(task_name):
                 logger.info(f'[{task_name}] 已完成')
                 return True
+            if self.task_check_due():
+                if self.verify_current_task_completion(task_name):
+                    return True
+                self.fight_drift_timer.reset()
+                continue
 
             self._target_name_cache = None
             if not self.ui_ensure_target_locked(target_name=target):
@@ -1512,20 +1587,32 @@ class ScriptTask(GameUi, WorldTaskAssets, AutoTaskAssets):
                 continue
             lock_timer = None
 
+            # 刷掉落有 90 秒的单轮上限，把它传进内层战斗，避免内层一直不返回。
+            # 普通任务 timeout=None，由 check_stop 中的 15 分钟核对机制打断战斗。
+            if timer is not None and timer.reached():
+                break
+            remaining = timer.remain() if timer is not None else None
             reason = self.battle_skill_loop(
                 slots,
                 check_stop=lambda image=None: self.fight_stop_reason(task_name, position),
                 target_check=lambda image: self.fight_target_ok(target, image=image),
                 include_attack=self.battle_use_normal_attack(),
+                timeout=remaining,
             )
             if self.task_completed(task_name):
                 logger.info(f'[{task_name}] 已完成')
                 return True
+            if reason == 'check_task':
+                if self.verify_current_task_completion(task_name):
+                    return True
+                self.fight_drift_timer.reset()
+                continue
             if reason == 'drift':
                 if not self.fight_goto_point(task_name, position, corner, rule_key=rule_key):
                     return False
             # 其它情况（target_lost = 这只打死了、timeout = 这轮没打出去）都回到外层重新锁
-        logger.warning(f'打 [{task_name}] 超时')
+        if timeout is not None:
+            logger.warning(f'打 [{task_name}] 本轮 {timeout:.0f}s 结束')
         return False
 
     # ---------------------------------------------------------------- 为了荣耀（分阵营）
@@ -2432,19 +2519,25 @@ class ScriptTask(GameUi, WorldTaskAssets, AutoTaskAssets):
 
     # ---------------------------------------------------------------- 排期
     def schedule_next_run(self, success: bool = True) -> None:
-        """下次 = 现在 + 成功/失败间隔，再夹进开放世界时段"""
+        """09:00 走正常间隔；其它 server_update 强制第二天设定时间，窗口外改为 09:00"""
+        # 先读取运行期间可能被界面修改的最新配置，再计算目标时间。
+        self.config.reload()
         scheduler = self.config.model.world_task.scheduler
         interval = scheduler.success_interval if success else scheduler.failure_interval
-        next_run = next_run_after(datetime.now(), interval,
-                                  float_seconds=self.float_seconds(scheduler))
+        next_run = next_world_task_run(
+            datetime.now(), scheduler.server_update, interval,
+            delay_date=scheduler.delay_date,
+            float_seconds=self.float_seconds(scheduler),
+        )
         self.apply_next_run(next_run)
         logger.attr('WorldTask 排期', f'{next_run:%Y-%m-%d %H:%M:%S} (success={success})')
 
     def schedule_wait_open_world(self) -> None:
-        """窗口没开：排到最近一次开门（当天 09:00，已经过了就次日 09:00）"""
+        """窗口没开：排到当天设置的 server_update，开放窗口外自动改为 09:00"""
+        self.config.reload()
         scheduler = self.config.model.world_task.scheduler
-        next_run = clamp_to_open_world(datetime.now(),
-                                       float_seconds=self.float_seconds(scheduler))
+        next_run = run_at_server_update(datetime.now(), scheduler.server_update,
+                                        float_seconds=self.float_seconds(scheduler))
         self.apply_next_run(next_run)
         logger.attr('WorldTask 排期', f'{next_run:%Y-%m-%d %H:%M:%S} (wait open world)')
 
