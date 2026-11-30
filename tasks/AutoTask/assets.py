@@ -54,6 +54,8 @@ class AutoTaskAssets:
 	O_AUTO_RUNNING = RuleOcr(roi=(300,335,700,55), area=(300,335,700,55), mode="Full", method="Default", keyword="", name="auto_running")
 	# 主页面-任务全部完成弹窗（含任务已全部完成即完成） 
 	O_AUTO_FINISH = RuleOcr(roi=(380,325,500,60), area=(380,325,500,60), mode="Full", method="Default", keyword="", name="auto_finish")
+	# 主页面-等待自动任务时的提示横幅（自动任务已中断/战斗中无法使用传送阵/手慢了一步） 
+	O_AUTO_WAIT_NOTICE = RuleOcr(roi=(280,320,720,110), area=(280,320,720,110), mode="Full", method="Default", keyword="", name="auto_wait_notice")
 	# 任务详情-顶部黄色任务名（与选中任务核对） 
 	O_DETAIL_TITLE = RuleOcr(roi=(285,95,180,60), area=(285,95,180,60), mode="Full", method="Default", keyword="", name="detail_title")
 	# 是否中断自动任务弹窗文案 

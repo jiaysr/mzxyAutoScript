@@ -33,6 +33,14 @@ class ScriptTask(GameUi, AutoTaskAssets):
     # 等待完成时，连续多少次「没检测到执行中文字」就回特权页复查进度；
     # 每次判断间隔 = running_check_interval（默认 30s），即连续 10 次约 10 个间隔
     AUTO_UNKNOWN_LIMIT = 10
+    # 等待期间主页面上的提示横幅（右上角绿X可关）：文案片段 -> 处理类型。
+    # 横幅正好盖住主页面的「自动任务中」文字，不关掉会被误判成自动任务没在跑；
+    # 「自动任务已中断」还得回特权页重新点「全部自动」才能继续。
+    WAIT_NOTICE_TEXTS = (
+        ('自动任务已中断', 'interrupted'),
+        ('无法使用传送阵', 'notice'),
+        ('手慢了一步', 'notice'),
+    )
     # 主页面点地面区弹出中断确认（x, y, w, h，点其中随机点）
     INTERRUPT_CLICK_REGION = (395, 221, 442, 395)
     # 让路后下次恢复运行的间隔（分钟）：到期重跑，若其他任务还没结束就继续让
@@ -44,6 +52,8 @@ class ScriptTask(GameUi, AutoTaskAssets):
     # 是否处于「回主页面挂机等自动任务完成」阶段：此时死亡复活后游戏会自动续跑自动任务，
     # 不需要重跑本任务（见 handle_death）
     _waiting_auto = False
+    # 本轮截图里关掉的等待横幅类型（handle_death 里关，wait_auto_finish 里消费）
+    _wait_notice = ''
 
     # 任务特权页-左侧任务列表几何（1280x720，真机实测）：
     # 可视区高 587，一屏 7 行；行 pitch 约 84（名/进度各一个文本框，同行 y 一致，
@@ -552,6 +562,64 @@ class ScriptTask(GameUi, AutoTaskAssets):
                  self.O_AUTO_RUNNING.detect_and_ocr(self.device.image, logDisplay=False)]
         return any('自动任务中' in text for text in texts)
 
+    def read_wait_notice(self) -> str:
+        """
+        识别等待自动任务时盖在主页面上的提示横幅（见 WAIT_NOTICE_TEXTS）
+        :return: 'interrupted'（自动任务已中断）/ 'notice'（其他提示）/ ''
+        """
+        texts = [item.ocr_text for item in
+                 self.O_AUTO_WAIT_NOTICE.detect_and_ocr(self.device.image, logDisplay=False)]
+        line = ''.join(texts)
+        for keyword, kind in self.WAIT_NOTICE_TEXTS:
+            if keyword in line:
+                return kind
+        return ''
+
+    def close_wait_notice(self) -> str:
+        """
+        关掉等待阶段盖在主页面上的提示横幅（点右上角绿X），返回横幅类型：
+        'interrupted'=自动任务已中断（需要重发「全部自动」）/
+        'notice'=其他提示（如战斗中无法使用传送阵，关掉继续等）/ ''=没有横幅
+
+        注意横幅会压在复活弹窗上面，所以 handle_death 复活前也要先调用本方法。
+        """
+        # 先做便宜的绿X匹配：没有绿X就不做整块 OCR
+        if not self.appear(self.I_FINISH_POPUP_CLOSE, interval=1):
+            return ''
+        kind = self.read_wait_notice()
+        if not kind:
+            return ''
+        logger.info(f'Close auto task notice ({kind})')
+        self.appear_then_click(self.I_FINISH_POPUP_CLOSE)
+        self.device.click_record_clear()
+        self.device.sleep(0.5)
+        return kind
+
+    # 关掉「自动任务已中断」横幅后，继续观察「任务已全部完成」弹窗的时长（秒）
+    INTERRUPT_FINISH_CHECK_SECONDS = 3
+
+    def finish_after_interrupt(self, timeout: float = None) -> bool:
+        """
+        关掉「自动任务已中断」横幅后复查是否已全部完成
+
+        中断可能发生在最后一个任务刚好做完的时候：关掉中断横幅后，游戏会
+        紧跟着（或从横幅下面露出来）弹「任务已全部完成」。出现就按完成弹窗
+        一样的逻辑关掉并返回 True；没出现才交给调用方重新点「全部自动」。
+        """
+        timeout = self.INTERRUPT_FINISH_CHECK_SECONDS if timeout is None else timeout
+        timer = Timer(timeout).start()
+        while True:
+            self.device.screenshot()
+            if self.auto_finished():
+                logger.info('Auto task finished after closing interrupted banner')
+                self.appear_then_click(self.I_FINISH_POPUP_CLOSE)
+                self.device.click_record_clear()
+                self.device.sleep(0.5)
+                return True
+            if timeout <= 0 or timer.reached():
+                return False
+            self.device.sleep(0.5)
+
     def other_task_due_soon(self) -> bool:
         """
         是否有其他任务快到点了（已到期，或一个检查间隔内到期）
@@ -616,6 +684,9 @@ class ScriptTask(GameUi, AutoTaskAssets):
         """
         回主页面挂机后，每隔 running_check_interval 秒截图判断一次：
         - 出现「任务已全部完成」弹窗 -> 关掉返回 'finished'
+        - 出现等待横幅（见 WAIT_NOTICE_TEXTS）-> 点绿X关掉：
+          「自动任务已中断」关掉后先复查完成弹窗，没完成才返回 'interrupted'；
+          其他提示继续等
         - 出现「自动任务中」-> 继续等（并可让路）
         - 连续 AUTO_UNKNOWN_LIMIT 次都没检测到「自动任务中」
           （可能自动任务静默结束/界面异常）-> 先重启游戏恢复，
@@ -624,6 +695,7 @@ class ScriptTask(GameUi, AutoTaskAssets):
         :param timeout: 等待超时（秒），默认单个任务的 AUTO_FINISH_TIMEOUT；
                         「全部自动」会传入 AUTO_FINISH_TIMEOUT x 剩余任务数
         :return: 'finished'（完成弹窗出现并已关闭）/
+                 'interrupted'（自动任务已中断，需回特权页重新发起）/
                  'unknown'（已重启游戏，回特权页复查进度）
         """
         logger.hr('Wait auto finish')
@@ -634,9 +706,11 @@ class ScriptTask(GameUi, AutoTaskAssets):
         unknown = 0
         # 标记进入挂机等待阶段：这期间死亡复活后游戏会自动续跑，不重跑本任务
         self._waiting_auto = True
+        self._wait_notice = ''
         try:
             while not timer.reached():
                 self.reset_records()
+                self._wait_notice = ''
                 self.screenshot()
                 if self.auto_finished():
                     logger.info('Auto task finished, close popup')
@@ -644,6 +718,19 @@ class ScriptTask(GameUi, AutoTaskAssets):
                     self.device.click_record_clear()
                     self.device.sleep(0.5)
                     return 'finished'
+                if self._wait_notice:
+                    notice = self._wait_notice
+                    self._wait_notice = ''
+                    if notice == 'interrupted':
+                        # 中断也可能发生在最后一个任务刚做完时：先复查完成弹窗
+                        if self.finish_after_interrupt():
+                            return 'finished'
+                        logger.warning('自动任务已中断，回特权页重新点「全部自动」')
+                        return 'interrupted'
+                    logger.info('Auto task notice closed, keep waiting')
+                    unknown = 0
+                    self.device.sleep(0.5)
+                    continue
                 if self.auto_running():
                     unknown = 0
                     if self.other_task_due_soon():
@@ -707,7 +794,16 @@ class ScriptTask(GameUi, AutoTaskAssets):
           会自己继续，不需要重跑本任务，返回继续等待即可（AutoTask 特有的特殊处理）；
         - 其他阶段死亡：走框架默认逻辑（rerun_task -> 立即重跑本任务，
           run() finally 里的标准排期会被 _rerun_requested 忽略，不会被推到下次）。
+
+        等待阶段的提示横幅（如「战斗中无法使用传送阵」）会压在复活弹窗上面，
+        先关掉横幅再复活，避免「返回村子」被挡住。
         """
+        if self._waiting_auto:
+            self._wait_notice = self.close_wait_notice()
+            if self._wait_notice:
+                # 横幅关掉后立刻刷新画面：下面的死亡判断和全局弹窗都基于新图，
+                # 避免拿带横幅的旧图误判/重复点击
+                self.device.screenshot()
         if not self.appear(self.I_DEATH_DIALOG):
             return
         logger.warning('Character died')
@@ -760,6 +856,8 @@ class ScriptTask(GameUi, AutoTaskAssets):
         result = self.wait_auto_finish(timeout=self.AUTO_FINISH_TIMEOUT * max(1, task_count))
         if result == 'finished':
             logger.attr('一键自动完成', '')
+        elif result == 'interrupted':
+            logger.warning('自动任务已中断，回特权页重新发起「全部自动」')
         else:
             logger.warning('未检测到完成弹窗，回特权页复查进度后继续')
 
@@ -775,6 +873,8 @@ class ScriptTask(GameUi, AutoTaskAssets):
         result = self.wait_auto_finish()
         if result == 'finished':
             logger.attr('任务完成', task_name)
+        elif result == 'interrupted':
+            logger.warning(f'[{task_name}] 自动任务已中断，回特权页复查进度后继续')
         else:
             logger.warning(f'[{task_name}] 未检测到完成弹窗，回特权页复查进度后继续')
 

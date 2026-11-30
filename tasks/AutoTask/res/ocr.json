@@ -45,6 +45,15 @@
     "description": "主页面-任务全部完成弹窗（含任务已全部完成即完成）"
   },
   {
+    "itemName": "auto_wait_notice",
+    "roiFront": "280,320,720,110",
+    "roiBack": "280,320,720,110",
+    "mode": "Full",
+    "method": "Default",
+    "keyword": "",
+    "description": "主页面-等待自动任务时的提示横幅（自动任务已中断/战斗中无法使用传送阵/手慢了一步）"
+  },
+  {
     "itemName": "detail_title",
     "roiFront": "285,95,180,60",
     "roiBack": "285,95,180,60",
