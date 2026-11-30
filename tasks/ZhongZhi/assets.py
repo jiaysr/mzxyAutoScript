@@ -40,6 +40,6 @@ class ZhongZhiAssets:
 	# 选择种子弹窗-鼠标悬停/选中后的种子名称提示 
 	O_SEED_NAME = RuleOcr(roi=(390,245,520,275), area=(390,245,520,275), mode="Full", method="Default", keyword="", name="seed_name")
 	# 种植页面-土地倒计时（时'分'秒） 
-	O_LAND_COOLDOWN = RuleOcr(roi=(380,170,560,410), area=(380,170,560,410), mode="Full", method="Default", keyword="", name="land_cooldown")
+	O_LAND_COOLDOWN = RuleOcr(roi=(408,216,476,353), area=(408,216,476,353), mode="Full", method="Default", keyword="", name="land_cooldown")
 
 
