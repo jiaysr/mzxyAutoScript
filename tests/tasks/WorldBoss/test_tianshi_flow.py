@@ -290,6 +290,13 @@ def test_leave_world_peak_reports_restart_failure():
     assert ScriptTask.leave_world_peak_if_needed(inside) is False
 
 
+def test_leave_world_peak_force_restarts_without_map_check():
+    # 天师打完后阵亡：复活仍在世界之巅，地图可能也读不到；不判地图直接重启
+    outside = FakeLeave(in_map=False)
+    assert ScriptTask.leave_world_peak_if_needed(outside, 'test', force=True) is True
+    assert outside.calls == ['restart']
+
+
 # ---------------------------------------------------------------- 双 boss 流程
 class FakePair(ScriptTask):
     """只测 simultaneous_flow 的顺序：天师打够技能数 -> 重启 -> 另一个 boss -> 等天师结束模板"""
@@ -326,7 +333,7 @@ class FakePair(ScriptTask):
             return 'finished'
         return 'timeout'
 
-    def leave_world_peak_if_needed(self, reason=''):
+    def leave_world_peak_if_needed(self, reason='', force=False):
         self.calls.append(('leave', reason))
         return True
 

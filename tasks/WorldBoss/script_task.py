@@ -80,6 +80,8 @@ WORLD_PEAK_MAP = '世界之巅'
 WALK_TO_BOSS_TOLERANCE = 5
 # 前往首领失败（含死亡复活后被送回初始位置）时的重试次数
 NAVIGATE_RETRY = 2
+# 离开世界之巅只能重启：阵亡/重启失败后的重试次数
+WORLD_PEAK_LEAVE_RETRY = 3
 # 复活/读条期间地点会短暂读不出来：多读几次再判断是否离开了世界之巅
 MAP_READ_RETRY = 3
 
@@ -254,15 +256,27 @@ class ScriptTask(GameUi, WorldBossAssets):
                 logger.warning(f'Unhandled death during {e.stage}, rerun task')
                 self.rerun_task()
 
-            # 世界之巅没有传送出口：这一组里打过天师的幻影（或人还在图里）就要重启离开，
-            # 否则下一时段的首领连地图都去不了
-            if any(self.boss_direct_reach(boss) for boss in group):
-                try:
-                    self.leave_world_peak_if_needed(f'事件 {event_time:%H:%M} 收尾')
-                except WorldBossDeath:
-                    # 离开前被打死：复活已在村庄，人不在图里了，重启没必要
-                    logger.warning('离开世界之巅前阵亡，跳过重启（复活后已离开该地图）')
-                    self.watch_finish_stop()
+            # 世界之巅没有传送出口：这一组里打过天师的幻影就要重启离开，
+            # 否则下一时段的首领连地图都去不了。
+            # 单天师事件打完不判地图，直接重启；双 boss 已经打够技能重启过，
+            # 这里只在人还被困在图里时补一次（避免重复重启）。
+            # 阵亡复活后人物仍在世界之巅（不会自动回村庄），不能跳过重启。
+            direct = [boss for boss in group if self.boss_direct_reach(boss)]
+            if direct:
+                force = len(pending) == 1 and self.boss_direct_reach(pending[0])
+                reason = f'事件 {event_time:%H:%M} 收尾'
+                for attempt in range(WORLD_PEAK_LEAVE_RETRY):
+                    try:
+                        if self.leave_world_peak_if_needed(reason, force=force):
+                            break
+                        logger.warning(f'离开世界之巅失败'
+                                       f'（{attempt + 1}/{WORLD_PEAK_LEAVE_RETRY}），重试重启')
+                    except WorldBossDeath:
+                        logger.warning(f'离开世界之巅前阵亡，复活后仍在世界之巅'
+                                       f'（{attempt + 1}/{WORLD_PEAK_LEAVE_RETRY}），重试重启离开')
+                else:
+                    logger.warning('多次尝试仍未能离开世界之巅，请检查')
+                self.watch_finish_stop()
 
         self.watch_finish_stop()
         self.clear_task_record()
@@ -468,11 +482,13 @@ class ScriptTask(GameUi, WorldBossAssets):
         self.mark_event_left(boss, event_time)
         reason = reason or f'{boss["name"]} 打够技能数'
         try:
-            return self.leave_world_peak_if_needed(reason)
+            # 天师打完后不判地图直接重启：地图 OCR 可能被归属奖/聊天挡住，
+            # 阵亡复活后人物也仍在世界之巅，不能靠地图判断来决定要不要重启。
+            return self.leave_world_peak_if_needed(reason, force=True)
         except WorldBossFinished as e:
             self.watch_finish_stop()
             self.pair_mark_watched_finish(e.key, pair, state, event_time)
-            return self.leave_world_peak_if_needed(reason)
+            return self.leave_world_peak_if_needed(reason, force=True)
 
     def pair_update_finish(self, image, pair: list, state: dict, event_time: datetime) -> list:
         """
@@ -1024,15 +1040,19 @@ class ScriptTask(GameUi, WorldBossAssets):
         logger.hr('进入世界之巅')
         return self.world_peak_task().ensure_world_peak_map()
 
-    def leave_world_peak_if_needed(self, reason: str = '') -> bool:
+    def leave_world_peak_if_needed(self, reason: str = '', force: bool = False) -> bool:
         """
         人在世界之巅就只能靠重启离开（没有传送出口）
 
         重启上线后人物自动回到域外灵岛（世界任务交付也是这么做的）。
+
+        :param force: True 时不判定当前地图，直接重启。
+                      天师的幻影打完后用：地图 OCR 可能被归属奖/聊天栏挡住；
+                      而且离开前阵亡的话，复活后人物仍在世界之巅，不会自动回村庄。
         :return: 已经不在图里 / 重启后回到主页面 都算成功
         """
         suffix = f'（{reason}）' if reason else ''
-        if not self.map_in_location(WORLD_PEAK_MAP):
+        if not force and not self.map_in_location(WORLD_PEAK_MAP):
             logger.info(f'不在世界之巅，不需要重启离开{suffix}')
             return True
         logger.hr(f'重启游戏离开世界之巅{suffix}')
