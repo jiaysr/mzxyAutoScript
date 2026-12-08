@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
-"""限时活动-野外雪人 配置/菜单测试（不连设备）"""
+"""限时活动-野外雪人 配置/菜单测试（不连设备）
+
+雪人活动已结束：任务源码保留，但不再注册到 ConfigModel / 菜单 / 调度优先级。
+"""
 from module.config.config_manual import ConfigManual
 from module.config.config_menu import ConfigMenu
 from module.config.config_model import ConfigModel
-from tasks.GameUi.core.utils import UiUtils
 from tasks.LimitedTime.WildSnowman.config import WildSnowman, WildSnowmanMap
 
 
@@ -32,30 +34,11 @@ def test_only_lingdao_map_is_supported_for_now():
     assert [item.value for item in WildSnowmanMap] == ['域外灵岛']
 
 
-def test_config_model_registers_wild_snowman():
+def test_wild_snowman_is_retired_from_active_tasks():
+    # 活动结束：配置模型/菜单/调度优先级都不再出现，重跑活动时再加回去
     model = ConfigModel()
-    assert isinstance(model.wild_snowman, WildSnowman)
-
-
-def test_menu_has_limited_time_group():
-    menu = ConfigMenu().gui_menu_list
-    assert menu['限时活动'] == ['WildSnowman']
-
-
-def test_scheduler_priority_is_last():
+    assert not hasattr(model, 'wild_snowman')
+    assert 'WildSnowman' not in ConfigMenu().gui_menu_list.get('限时活动', [])
     names = [name.strip() for name in ConfigManual.SCHEDULER_PRIORITY.split('>')
              if name.strip()]
-    assert names[-1] == 'WildSnowman'
-    assert 'AutoTask' in names
-    assert names.index('WildSnowman') > names.index('AutoTask')
-
-
-def test_higher_priority_names_exclude_self():
-    class FakeWildSnowman(UiUtils):
-        SCHEDULER_NAME = 'WildSnowman'
-
-    names = FakeWildSnowman.higher_priority_task_names()
     assert 'WildSnowman' not in names
-    assert 'Restart' in names
-    assert 'AutoTask' in names
-    assert names[-1] == 'MikuXianjing'

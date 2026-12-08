@@ -26,7 +26,7 @@ class ConfigMenu:
                                     'XianfuJiuchongtian', 'Buzhoushan', 'FumoShanjian',
                                     'YuwaiMimang', 'MikuXianjing', 'DouXianGe']
         # 限时活动（组内任务按需启用）
-        self.menu["限时活动"] = ['WildSnowman']
+        self.menu["限时活动"] = ['Fishing']
         # 副本玩法（单独分组）
         self.menu["Dungeon"] = ['Dungeon']
         # 开发工具

@@ -28,16 +28,16 @@ def test_menu_in_battle_task():
     assert 'MikuXianjing' in menu['Battle Task']
 
 
-def test_priority_just_above_wild_snowman():
+def test_priority_above_fishing():
     names = [n.strip() for n in ConfigManual.SCHEDULER_PRIORITY.split('>') if n.strip()]
-    assert names.index('MikuXianjing') < names.index('WildSnowman')
+    assert names.index('MikuXianjing') < names.index('Fishing')
     assert names.index('AutoTask') < names.index('MikuXianjing')
 
 
 def test_higher_priority_names():
     names = ScriptTask.higher_priority_task_names()
     assert 'MikuXianjing' not in names
-    assert 'WildSnowman' not in names
+    assert 'Fishing' not in names
     assert 'AutoTask' in names
 
 

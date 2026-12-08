@@ -88,6 +88,50 @@ class ActivityNavigation(BaseTask, GameUiAssets):
         sleep(0.6)
         return True
 
+    # ------------------------------------------------------------------ 限时活动弹窗顶部 tab
+    def ui_limited_time_tab_ocr(self) -> list:
+        """OCR 限时活动弹窗顶部 tab 栏（吸灵活动 / 渔乐无穷等）"""
+        return self.O_LIMITED_TIME_TABS.detect_and_ocr(self.device.image, logDisplay=False)
+
+    def ui_limited_time_tab_find(self, name: str) -> tuple | None:
+        """返回限时活动弹窗顶部 tab 文字中心坐标，未找到返回 None"""
+        roi = self.O_LIMITED_TIME_TABS.roi
+        for item in self.ui_limited_time_tab_ocr():
+            if not self.ocr_name_match(item.ocr_text, name):
+                continue
+            box = item.box
+            x = int((box[0][0] + box[1][0]) / 2) + roi[0]
+            y = int((box[0][1] + box[2][1]) / 2) + roi[1]
+            return x, y
+        return None
+
+    def ui_limited_time_tab_click(self, name: str, max_swipe: int = 4) -> bool:
+        """
+        点击限时活动弹窗顶部 tab（OCR 定位，标签变多时横向滚动查找）
+
+        弹窗刚打开时可能有 1~2 秒的展开动画，先连续几帧找目标，
+        找不到再滚动；避免动画期间误判「标签不存在」而乱滑。
+        """
+        for attempt in range(max_swipe + 1):
+            for _ in range(3):
+                self.screenshot()
+                coord = self.ui_limited_time_tab_find(name)
+                if coord:
+                    logger.info(f'Click limited-time tab {name} at {coord}')
+                    self.device.click(x=coord[0], y=coord[1],
+                                      control_name=f'ui_limited_time_tab_{name}')
+                    self.device.click_record_clear()
+                    return True
+                sleep(0.3)
+            if attempt >= max_swipe:
+                break
+            logger.info(f'Scroll limited-time tabs to find {name}')
+            self.device.swipe(p1=(700, 115), p2=(300, 115),
+                              control_name='ui_limited_time_tab_scroll')
+            sleep(0.6)
+        logger.warning(f'Limited-time tab {name} not found')
+        return False
+
     # ------------------------------------------------------------------ 右侧子 tab 栏
     def ui_activity_subtab_click(self, name: str, max_swipe: int = 4) -> bool:
         """点击活动弹窗右侧子 tab（OCR 定位，支持上下滚动查找）"""

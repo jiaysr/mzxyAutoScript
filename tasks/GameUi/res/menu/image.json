@@ -34,5 +34,14 @@
     "method": "Template matching",
     "threshold": 0.8,
     "description": "右上角菜单内的背包图标（点击直接打开背包页）"
+  },
+  {
+    "itemName": "limited_time_icon",
+    "imageName": "res_limited_time_icon.png",
+    "roiFront": "666,39,31,32",
+    "roiBack": "448,12,685,71",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "右上角菜单内的限时图标"
   }
 ]

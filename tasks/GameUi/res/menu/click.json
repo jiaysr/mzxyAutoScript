@@ -1,0 +1,8 @@
+[
+  {
+    "itemName": "limited_time_icon",
+    "roiFront": "666,39,31,32",
+    "roiBack": "666,39,31,32",
+    "description": "右上角菜单内的限时图标点击区域（模板匹配偏移时兜底点中心）"
+  }
+]

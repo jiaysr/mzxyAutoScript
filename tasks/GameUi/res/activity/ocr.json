@@ -25,5 +25,14 @@
     "method": "Default",
     "keyword": "",
     "description": "活动-活跃页的任务列表"
+  },
+  {
+    "itemName": "limited_time_tabs",
+    "roiFront": "100,70,600,80",
+    "roiBack": "100,70,600,80",
+    "mode": "Full",
+    "method": "Default",
+    "keyword": "",
+    "description": "限时活动弹窗顶部 tab 栏（吸灵活动 / 渔乐无穷等，可横向滚动）"
   }
 ]

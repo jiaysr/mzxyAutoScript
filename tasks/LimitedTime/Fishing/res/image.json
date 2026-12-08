@@ -1,0 +1,11 @@
+[
+  {
+    "itemName": "fishing_enter",
+    "imageName": "res_fishing_enter.png",
+    "roiFront": "173,368,120,37",
+    "roiBack": "150,345,173,83",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "钓鱼活动-「前往钓鱼」按钮（进入活动地图；也作为渔乐无穷页特征）"
+  }
+]

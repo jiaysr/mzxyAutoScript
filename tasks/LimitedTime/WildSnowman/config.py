@@ -1,6 +1,9 @@
 # This Python file uses the following encoding: utf-8
 """
 限时活动-野外雪人 配置（WildSnowman）
+
+活动已结束：本任务已从 ConfigModel / 菜单 / 调度优先级摘除，源码保留，
+活动回归时把 config_model、config_menu、ConfigManual.SCHEDULER_PRIORITY 的注册加回去即可。
 """
 from enum import Enum
 

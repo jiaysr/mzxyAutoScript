@@ -27,7 +27,7 @@ class ConfigManual:
         > WorldTask
         > AutoTask
         > MikuXianjing
-        > WildSnowman
+        > Fishing
         """
 
     DEVICE_OVER_HTTP = False
