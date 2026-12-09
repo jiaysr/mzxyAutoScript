@@ -5,7 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from module.exception import TaskEnd
+from module.exception import GameStuckError, TaskEnd
+from tasks.LimitedTime.Fishing import script_task as fishing_script
 from tasks.LimitedTime.Fishing.script_task import (FishingNotOpen,
                                                     FishingResume,
                                                     ScriptTask)
@@ -52,17 +53,54 @@ def test_enter_fishing_map_raises_when_game_reports_closed():
     task = object.__new__(ScriptTask)
     task.ENTER_TIMEOUT = 5
     task.FISHING_MAP = '钓鱼广场'
+    task.ui_current = 'stale_page'
+    task.ui_reset_current_page = lambda: setattr(task, 'ui_current', None)
+    task.ui_goto = lambda page, timeout=60: True
     task.I_FISHING_ENTER = SimpleNamespace(name='fishing_enter', coord=lambda: (0, 0))
     task.O_DIALOG_TEXT = object()
-    task.open_limited_time_page = lambda: None
-    task.ui_limited_time_tab_click = lambda *args, **kwargs: True
-    task.wait_until_appear = lambda *args, **kwargs: True
     task.screenshot = lambda: None
     task.map_in_location = lambda name: False
     task.dialog_appear = lambda rule, text: True
 
     with pytest.raises(FishingNotOpen):
         ScriptTask.enter_fishing_map(task)
+
+    # 进图前会清掉旧的页面缓存，强制重新识别当前页面
+    assert task.ui_current is None
+
+
+def test_enter_fishing_map_raises_when_page_not_reachable():
+    task = object.__new__(ScriptTask)
+    task.ENTER_TIMEOUT = 5
+    task.ui_current = None
+    task.ui_reset_current_page = lambda: None
+    task.ui_goto = lambda page, timeout=60: False
+
+    with pytest.raises(GameStuckError):
+        ScriptTask.enter_fishing_map(task)
+
+
+def test_click_fishing_button_resets_click_record(monkeypatch):
+    monkeypatch.setattr(fishing_script, 'fishing_button_state',
+                        lambda image, roi=None: (True, True, 200.0))
+    cleared = []
+    task = object.__new__(ScriptTask)
+    task.FISHING_BUTTON_ROI = (0, 0, 1, 1)
+    task.CLICK_INTERVAL = 0
+    task._last_button_state = None
+    task._click_count = 0
+    task.C_FISHING_BUTTON = SimpleNamespace(name='fishing_button', coord=lambda: (5, 5))
+    task.device = SimpleNamespace(image=None,
+                                  click=lambda **kwargs: None,
+                                  sleep=lambda seconds: None,
+                                  click_record_clear=lambda: cleared.append(True))
+    task.screenshot = lambda: None
+
+    ScriptTask.click_fishing_button(task)
+
+    assert task._click_count == 1
+    assert cleared == [True]
+
 
 
 def test_disconnect_resume_raises_resume_signal():

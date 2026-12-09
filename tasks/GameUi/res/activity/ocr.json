@@ -28,11 +28,20 @@
   },
   {
     "itemName": "limited_time_tabs",
-    "roiFront": "100,70,600,80",
-    "roiBack": "100,70,600,80",
+    "roiFront": "100,70,1040,80",
+    "roiBack": "100,70,1040,80",
     "mode": "Full",
     "method": "Default",
     "keyword": "",
-    "description": "限时活动弹窗顶部 tab 栏（吸灵活动 / 渔乐无穷等，可横向滚动）"
+    "description": "限时活动弹窗顶部 tab 栏（吸灵活动 / 荣誉翻倍 / 渔乐无穷等，可横向滚动）；必须覆盖整排 tab，否则居中的 tab 会被截断识别成乱码"
+  },
+  {
+    "itemName": "limited_time_mark",
+    "roiFront": "162,98,136,54",
+    "roiBack": "162,98,136,54",
+    "mode": "Single",
+    "method": "Default",
+    "keyword": "吸灵活动",
+    "description": "限时活动弹窗特征：左上角第一个 tab「吸灵活动」（Single 精确匹配，不含右侧「新」角标）"
   }
 ]

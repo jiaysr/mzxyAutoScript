@@ -30,7 +30,8 @@ from module.logger import logger
 from tasks.GameUi.assets import GameUiAssets, GameUiAssets as G
 from tasks.GameUi.pages.page import Page, PageRegistry, page_main
 from tasks.GameUi.pages.targets import (SidebarTarget, TabTarget, MenuTarget,
-                                        ActivityTabTarget, ActivitySubTabTarget)
+                                        ActivityTabTarget, ActivitySubTabTarget,
+                                        LimitedTimeTabTarget)
 from tasks.base_task import BaseTask
 
 
@@ -402,6 +403,8 @@ class NavigationEngine(BaseTask, GameUiAssets):
             operated = self.ui_activity_tab_click(target.name)
         elif isinstance(target, ActivitySubTabTarget):
             operated = self.ui_activity_subtab_click(target.name)
+        elif isinstance(target, LimitedTimeTabTarget):
+            operated = self.ui_limited_time_tab_click(target.name)
         elif isinstance(target, RuleList):
             operated = self.list_appear_click(target, interval=interval)
         elif isinstance(target, (RuleImage, RuleGif)):

@@ -16,7 +16,9 @@ from module.base.utils import save_image
 from module.config.config import Config
 from module.device.device import Device
 from module.logger import logger
+from tasks.GameUi.pages.page import page_main
 from tasks.LimitedTime.Fishing.script_task import ScriptTask
+from tasks.LimitedTime.page import page_limited_time_fishing
 
 
 if __name__ == '__main__':
@@ -37,12 +39,13 @@ if __name__ == '__main__':
     else:
         logger.warning('人物不在钓鱼广场；活动地图仅 13:15-13:35 / 22:15-22:35 可进入')
 
-    logger.info('测试限时活动页和「前往钓鱼」按钮识别')
-    if task.ui_menu_click(task.I_LIMITED_TIME_ICON, timeout=8):
-        if task.ui_limited_time_tab_click('渔乐无穷', max_swipe=4):
-            ok = task.wait_until_appear(task.I_FISHING_ENTER, wait_time=6)
-            logger.attr('Fishing enter button', ok)
-        task.close_limited_time_popup()
+    logger.info('测试限时活动页面寻路（普通活动弹窗挡路会自动先关闭）')
+    task.ui_reset_current_page()
+    if task.ui_goto(page_limited_time_fishing, timeout=40):
+        ok = task.wait_until_appear(task.I_FISHING_ENTER, wait_time=6)
+        logger.attr('Fishing enter button', ok)
+    task.ui_reset_current_page()
+    task.ui_goto(page_main, timeout=40)
 
     task.screenshot()
     save_image(task.device.image, 'log/fishing_live_final.png')

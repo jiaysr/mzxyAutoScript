@@ -68,3 +68,15 @@ class ActivitySubTabTarget:
 
     def __str__(self):
         return f'activity_subtab[{self.name}]'
+
+
+class LimitedTimeTabTarget:
+    """
+    限时活动弹窗顶部 tab（吸灵活动/荣誉翻倍/渔乐无穷，可横向滚动）
+    """
+
+    def __init__(self, name: str):
+        self.name = name
+
+    def __str__(self):
+        return f'limited_time_tab[{self.name}]'

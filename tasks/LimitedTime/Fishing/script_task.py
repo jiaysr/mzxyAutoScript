@@ -10,6 +10,8 @@
 1. 判断当前时间是否在勾选的场次内；不在就排到下一场
 2. 进入活动地图「钓鱼广场」：
    右上角菜单 -> 限时图标 -> 顶部「渔乐无穷」tab -> 「前往钓鱼」
+   这一步走页面 BFS（ui_goto(page_limited_time_fishing)）：如果人物停在
+   普通活动弹窗（公告/活动/活跃/排行）里，会先自动关掉再进限时弹窗
 3. 用小地图坐标寻路走到任务配置的钓鱼点（默认 128,207，数据在
    tasks/GameUi/world/map_coordinate/maps.json）
 4. 在活动时间内循环点击 581,508,117,119 区域的钓鱼按钮：
@@ -26,7 +28,8 @@ from datetime import datetime, timedelta
 from time import monotonic
 
 from module.base.timer import Timer
-from module.exception import GameStuckError, TaskEnd, TaskFailed
+from module.exception import (GamePageUnknownError, GameStuckError, TaskEnd,
+                              TaskFailed)
 from module.logger import logger
 from tasks.GameUi.game_ui import GameUi
 from tasks.LimitedTime.Fishing.assets import FishingAssets
@@ -36,6 +39,7 @@ from tasks.LimitedTime.Fishing.session import (active_session,
                                                 next_session_start,
                                                 selected_sessions,
                                                 session_bounds)
+from tasks.LimitedTime.page import page_limited_time_fishing
 
 
 class FishingResume(Exception):
@@ -156,28 +160,21 @@ class ScriptTask(GameUi, FishingAssets):
                 self.enter_fishing_map()
                 if self.map_in_location(self.FISHING_MAP):
                     return True
-            except (GameStuckError, TaskFailed) as e:
+            except (GamePageUnknownError, GameStuckError, TaskFailed) as e:
                 last_error = e
                 logger.warning(f'进入钓鱼广场失败（{attempt + 1}/3）：{e}')
             self.device.sleep(2)
         raise GameStuckError(f'无法进入钓鱼广场：{last_error}')
 
     def enter_fishing_map(self) -> None:
-        """主页面 -> 右上角菜单 -> 限时 -> 渔乐无穷 -> 前往钓鱼"""
+        """主页面 ->（页面 BFS）限时活动-渔乐无穷 -> 前往钓鱼"""
         logger.hr('Enter fishing map')
-        self.open_limited_time_page()
-
-        if not self.ui_limited_time_tab_click('渔乐无穷', max_swipe=4):
-            self.close_limited_time_popup()
-            raise GameStuckError('限时活动页没有找到「渔乐无穷」tab')
-
-        # 页面切换有动画：等「前往钓鱼」出现，没出现就再点一次 tab
-        if not self.wait_until_appear(self.I_FISHING_ENTER, wait_time=5):
-            logger.warning('「前往钓鱼」按钮未出现，重新点击渔乐无穷 tab')
-            if (not self.ui_limited_time_tab_click('渔乐无穷', max_swipe=2)
-                    or not self.wait_until_appear(self.I_FISHING_ENTER, wait_time=5)):
-                self.close_limited_time_popup()
-                raise GameStuckError('「前往钓鱼」按钮没有出现')
+        # 走页面寻路：停在普通活动弹窗（活跃/公告等）时会先自动关掉，
+        # 再点右上角「限时」图标、点「渔乐无穷」tab。
+        # 作废旧页面缓存，强制 ui_goto 重新识别当前页面。
+        self.ui_reset_current_page()
+        if not self.ui_goto(page_limited_time_fishing, timeout=self.ENTER_TIMEOUT):
+            raise GameStuckError('无法打开限时活动-渔乐无穷页面')
 
         timer = Timer(self.ENTER_TIMEOUT).start()
         while not timer.reached():
@@ -194,54 +191,6 @@ class ScriptTask(GameUi, FishingAssets):
                 self.device.click(x=x, y=y, control_name=self.I_FISHING_ENTER.name)
             self.device.sleep(1)
         raise GameStuckError('点击「前往钓鱼」后没有进入钓鱼广场')
-
-    def limited_time_page_visible(self) -> bool:
-        """当前是否已经打开了限时活动弹窗（OCR 能读到顶部 tab）"""
-        self.screenshot()
-        for item in self.ui_limited_time_tab_ocr():
-            if (self.ocr_name_match(item.ocr_text, '渔乐无穷')
-                    or self.ocr_name_match(item.ocr_text, '吸灵活动')):
-                return True
-        return False
-
-    def wait_until_limited_time_page(self, timeout: float = 5) -> bool:
-        """等待限时活动弹窗展开"""
-        timer = Timer(timeout).start()
-        while not timer.reached():
-            if self.limited_time_page_visible():
-                return True
-            self.device.sleep(0.3)
-        return False
-
-    def open_limited_time_page(self) -> None:
-        """打开限时活动弹窗；点菜单图标没反应时重试并兜底点记录的中心"""
-        if self.limited_time_page_visible():
-            return
-
-        for attempt in range(3):
-            if not self.ui_menu_click(self.I_LIMITED_TIME_ICON, timeout=8):
-                logger.warning(f'右上角菜单中没有找到限时图标（{attempt + 1}/3）')
-                self.device.sleep(1)
-                continue
-            if self.wait_until_limited_time_page(timeout=4):
-                return
-
-            # 模板匹配的中心可能落在图标边缘，兜底点素材记录区域的中心
-            x, y = self.C_LIMITED_TIME_ICON.coord()
-            logger.info(f'限时活动页未打开，兜底点击图标中心 ({x},{y})')
-            self.device.click(x=x, y=y,
-                              control_name=self.C_LIMITED_TIME_ICON.name)
-            if self.wait_until_limited_time_page(timeout=4):
-                return
-            logger.warning(f'限时活动页仍未打开（{attempt + 1}/3）')
-            self.device.sleep(1)
-        raise GameStuckError('无法打开限时活动弹窗')
-
-    def close_limited_time_popup(self) -> None:
-        """点击活动弹窗右上角关闭按钮，等待弹窗消失"""
-        x, y = self.C_ACTIVITY_CLOSE.coord()
-        self.device.click(x=x, y=y, control_name=self.C_ACTIVITY_CLOSE.name)
-        self.device.sleep(0.5)
 
     # ---------------------------------------------------------------- 走到钓鱼点
     def ensure_fishing_position(self) -> bool:
@@ -315,6 +264,9 @@ class ScriptTask(GameUi, FishingAssets):
 
         x, y = self.C_FISHING_BUTTON.coord()
         self.device.click(x=x, y=y, control_name=self.C_FISHING_BUTTON.name, log=False)
+        # 钓鱼本来就要连续点同一个按钮；点完立刻清空点击记录，
+        # 否则 15 次窗口里累计 10 次会触发 device 的连点保护（GameTooManyClickError）
+        self.device.click_record_clear()
         self._click_count += 1
         if self._click_count == 1 or self._click_count % 20 == 0:
             logger.info(f'已点击钓鱼按钮 {self._click_count} 次')
