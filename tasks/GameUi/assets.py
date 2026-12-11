@@ -39,8 +39,8 @@ class GameUiAssets:
 	O_ACTIVITY_TASK_LIST = RuleOcr(roi=(105,225,550,370), area=(105,225,550,370), mode="Full", method="Default", keyword="", name="activity_task_list")
 	# 限时活动弹窗顶部 tab 栏（吸灵活动 / 荣誉翻倍 / 渔乐无穷等，可横向滚动）；必须覆盖整排 tab，否则居中的 tab 会被截断识别成乱码 
 	O_LIMITED_TIME_TABS = RuleOcr(roi=(100,70,1040,80), area=(100,70,1040,80), mode="Full", method="Default", keyword="", name="limited_time_tabs")
-	# 限时活动弹窗特征：左上角第一个 tab「吸灵活动」（Single 精确匹配，不含右侧「新」角标） 
-	O_LIMITED_TIME_MARK = RuleOcr(roi=(162,98,136,54), area=(162,98,136,54), mode="Single", method="Default", keyword="吸灵活动", name="limited_time_mark")
+	# 限时活动弹窗特征：顶部 tab 栏任意位置出现「渔乐无穷」（Full 匹配整条 tab 栏，不依赖首个 tab 的轮换顺序） 
+	O_LIMITED_TIME_MARK = RuleOcr(roi=(100,70,1040,80), area=(100,70,1040,80), mode="Full", method="Default", keyword="渔乐无穷", name="limited_time_mark")
 
 
 	# Click Rule Assets

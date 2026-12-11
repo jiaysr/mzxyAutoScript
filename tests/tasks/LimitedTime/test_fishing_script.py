@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """限时活动-钓鱼 流程辅助测试（不连设备）"""
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -47,6 +47,75 @@ def test_position_uses_configured_coord():
     task.map_name_match = lambda a, b: a == b
 
     assert ScriptTask.ensure_fishing_position(task) is True
+
+
+def test_position_reenters_map_then_walks_to_target():
+    # 人物已经离开活动地图时：先重新进图，再从入口走回配置的钓鱼点，
+    # 不能把「已经进图」直接当成「已经站在钓鱼点」
+    task = object.__new__(ScriptTask)
+    inner = SimpleNamespace(fishing_coord='150,180')
+    task.config = SimpleNamespace(fishing=SimpleNamespace(fishing_config=inner))
+    task.FISHING_MAP = '钓鱼广场'
+    task.FISHING_POSITION_TOLERANCE = 3
+    positions = [('建木城外', 100, 100), ('钓鱼广场', 10, 10)]
+    task.map_move_read_pos = lambda: positions.pop(0)
+    task.map_name_match = lambda a, b: a == b
+    entered = []
+    task.ensure_in_activity_map = lambda: entered.append(True) or True
+    moved = []
+    task.map_go_to_coordinate = lambda x, y, **kwargs: moved.append((x, y))
+
+    assert ScriptTask.ensure_fishing_position(task) is True
+    assert entered == [True]
+    assert moved == [(150, 180)]
+
+
+def test_restore_position_retries_then_raises():
+    task = object.__new__(ScriptTask)
+    task.POSITION_RETRY = 3
+    task.device = SimpleNamespace(sleep=lambda seconds: None)
+    task.ensure_fishing_position = lambda: False
+
+    with pytest.raises(GameStuckError):
+        ScriptTask.restore_fishing_position(task, datetime.now() + timedelta(seconds=30))
+
+
+def test_restore_position_stops_when_session_ended():
+    task = object.__new__(ScriptTask)
+    task.POSITION_RETRY = 3
+    task.ensure_fishing_position = lambda: (_ for _ in ()).throw(
+        AssertionError('should not check position after session ended'))
+
+    assert ScriptTask.restore_fishing_position(
+        task, datetime.now() - timedelta(seconds=1)) is False
+
+
+def test_fishing_loop_restores_position_before_clicking():
+    task = object.__new__(ScriptTask)
+    task.POSITION_CHECK_INTERVAL = 0
+    calls = []
+    task.restore_fishing_position = lambda end: calls.append('restore') or True
+
+    def click():
+        calls.append('click')
+        raise StopIteration
+
+    task.click_fishing_button = click
+
+    with pytest.raises(StopIteration):
+        ScriptTask.fishing_loop(task, datetime.now() + timedelta(seconds=5))
+
+    assert calls[0] == 'restore'
+    assert calls[-1] == 'click'
+
+
+def test_fishing_loop_does_not_click_when_position_unconfirmed():
+    task = object.__new__(ScriptTask)
+    task.restore_fishing_position = lambda end: False
+    task.click_fishing_button = lambda: (_ for _ in ()).throw(
+        AssertionError('should not click before returning to fishing point'))
+
+    ScriptTask.fishing_loop(task, datetime.now() + timedelta(seconds=5))
 
 
 def test_enter_fishing_map_raises_when_game_reports_closed():

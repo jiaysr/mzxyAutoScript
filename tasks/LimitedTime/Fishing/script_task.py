@@ -15,7 +15,8 @@
 3. 用小地图坐标寻路走到任务配置的钓鱼点（默认 128,207，数据在
    tasks/GameUi/world/map_coordinate/maps.json）
 4. 在活动时间内循环点击 581,508,117,119 区域的钓鱼按钮：
-   亮色 = 可点击；暗色 = 冷却中，等亮起再点
+   亮色 = 可点击；暗色 = 冷却中，等亮起再点。每 15 秒检查一次人物位置，
+   偏离钓鱼点会先走回坐标点，读不到位置/回位失败时暂停点击
 5. 时间结束后传送到「建木城外」离开活动地图
 6. 阵亡复活 / 掉线重启后不重跑整个任务：先判断是否还在钓鱼广场，
    不在就重新进入活动地图，然后回到配置的钓鱼点继续钓鱼
@@ -73,6 +74,8 @@ class ScriptTask(GameUi, FishingAssets):
     CLICK_INTERVAL = 0.35
     # 钓鱼过程中重新检查位置的间隔（秒）
     POSITION_CHECK_INTERVAL = 15
+    # 位置读不到/回位失败时的重试次数，超过就交给任务层重试
+    POSITION_RETRY = 3
     # 失败后同一场次内的重试间隔（秒）；离场次结束不足 1 分钟就不再重试
     RETRY_SECONDS = 60
 
@@ -136,7 +139,6 @@ class ScriptTask(GameUi, FishingAssets):
                 self.ensure_in_activity_map()
                 if datetime.now() >= end:
                     break
-                self.ensure_fishing_position()
                 self.fishing_loop(end)
                 break
             except FishingResume as e:
@@ -194,7 +196,7 @@ class ScriptTask(GameUi, FishingAssets):
 
     # ---------------------------------------------------------------- 走到钓鱼点
     def ensure_fishing_position(self) -> bool:
-        """确保人物在配置的钓鱼点；不在就先回到活动地图再寻路"""
+        """确保人物在配置的钓鱼点；返回是否已确认到达"""
         target = parse_coord(self.config.fishing.fishing_config.fishing_coord)
         location = self.map_move_read_pos()
         if location is None:
@@ -202,8 +204,18 @@ class ScriptTask(GameUi, FishingAssets):
             return False
         map_name, x, y = location
         if not self.map_name_match(map_name, self.FISHING_MAP):
+            logger.info(f'人物不在{self.FISHING_MAP}（当前 {map_name}），重新进入活动地图')
             self.ensure_in_activity_map()
-            return True
+            # 重新进图后人物在入口，必须重新读坐标并走到钓鱼点，
+            # 不能把「已经进图」当成「已经站在钓鱼点」
+            location = self.map_move_read_pos()
+            if location is None:
+                logger.warning('重新进入活动地图后读取位置失败')
+                return False
+            map_name, x, y = location
+            if not self.map_name_match(map_name, self.FISHING_MAP):
+                raise GameStuckError(
+                    f'重新进入{self.FISHING_MAP}失败，当前位置 {map_name}{x},{y}')
         if (abs(x - target[0]) <= self.FISHING_POSITION_TOLERANCE
                 and abs(y - target[1]) <= self.FISHING_POSITION_TOLERANCE):
             return True
@@ -227,16 +239,37 @@ class ScriptTask(GameUi, FishingAssets):
                 self.device.sleep(2)
         raise GameStuckError(f'无法移动到钓鱼点 {target}：{last_error}')
 
+    def restore_fishing_position(self, end: datetime) -> bool:
+        """
+        回到钓鱼点后才允许继续点击钓鱼按钮
+
+        读不到坐标或回位失败会重试；多次失败抛 GameStuckError 交给任务层重试。
+        场次已经结束则返回 False，调用方停止钓鱼。
+        """
+        for attempt in range(self.POSITION_RETRY):
+            if datetime.now() >= end:
+                return False
+            try:
+                if self.ensure_fishing_position():
+                    return True
+                logger.warning(
+                    f'无法确认钓鱼点位置（{attempt + 1}/{self.POSITION_RETRY}）')
+            except GameStuckError as e:
+                logger.warning(
+                    f'回到钓鱼点失败（{attempt + 1}/{self.POSITION_RETRY}）：{e}')
+            self.device.sleep(2)
+        raise GameStuckError('多次无法回到钓鱼点，停止钓鱼')
+
     # ---------------------------------------------------------------- 钓鱼循环
     def fishing_loop(self, end: datetime) -> None:
-        """在当前场次结束前循环点击钓鱼按钮"""
+        """在当前场次结束前循环点击钓鱼按钮；偏离钓鱼点会先走回去"""
+        if not self.restore_fishing_position(end):
+            return
         last_position_check = monotonic()
         while datetime.now() < end:
             if monotonic() - last_position_check >= self.POSITION_CHECK_INTERVAL:
-                try:
-                    self.ensure_fishing_position()
-                except GameStuckError as e:
-                    logger.warning(f'位置检查失败：{e}')
+                if not self.restore_fishing_position(end):
+                    return
                 last_position_check = monotonic()
             self.click_fishing_button()
 

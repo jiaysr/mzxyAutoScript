@@ -2,8 +2,8 @@
 """
 限时活动弹窗页面定义（吸灵活动 / 荣誉翻倍 / 渔乐无穷）
 
-- page_limited_time: 限时活动弹窗容器（左上角第一个 tab「吸灵活动」做特征，
-  不随当前选中的 tab 变化）
+- page_limited_time: 限时活动弹窗容器（顶部 tab 栏出现「渔乐无穷」做特征，
+  不随当前选中的 tab、首个 tab 的轮换变化）
 - page_limited_time_fishing: 渔乐无穷 tab（「前往钓鱼」按钮做特征）
 
 这样钓鱼任务可以直接 ui_goto(page_limited_time_fishing)：

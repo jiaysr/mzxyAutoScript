@@ -37,11 +37,11 @@
   },
   {
     "itemName": "limited_time_mark",
-    "roiFront": "162,98,136,54",
-    "roiBack": "162,98,136,54",
-    "mode": "Single",
+    "roiFront": "100,70,1040,80",
+    "roiBack": "100,70,1040,80",
+    "mode": "Full",
     "method": "Default",
-    "keyword": "吸灵活动",
-    "description": "限时活动弹窗特征：左上角第一个 tab「吸灵活动」（Single 精确匹配，不含右侧「新」角标）"
+    "keyword": "渔乐无穷",
+    "description": "限时活动弹窗特征：顶部 tab 栏任意位置出现「渔乐无穷」（Full 匹配整条 tab 栏，不依赖首个 tab 的轮换顺序）"
   }
 ]

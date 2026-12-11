@@ -2,6 +2,7 @@
 """限时活动页面测试：页面注册 + 钓鱼 tab 的 BFS 寻路"""
 from types import SimpleNamespace
 
+from module.ocr.base_ocr import OcrMode
 from tasks.GameUi.assets import GameUiAssets as G
 from tasks.GameUi.core.engine import NavigationEngine
 from tasks.GameUi.pages.page import (PageRegistry, page_activity_active,
@@ -51,10 +52,22 @@ def test_limited_time_page_uses_ocr_mark():
     assert G.O_LIMITED_TIME_MARK in page_limited_time.check_button
 
 
+def test_limited_time_mark_matches_fishing_tab_in_whole_tab_bar():
+    # 首个 tab 会随活动轮换（曾经是吸灵活动，现在是积分活动），
+    # 页面特征必须匹配整条 tab 栏里的「渔乐无穷」，不能绑死在第一个 tab 上
+    mark = G.O_LIMITED_TIME_MARK
+    assert mark.mode == OcrMode.FULL
+    assert mark.keyword == '渔乐无穷'
+    x, y, w, h = mark.roi
+    # 当前 4 个 tab 时「渔乐无穷」中心约在 x≈955，ROI 必须覆盖到
+    assert x <= 900 and x + w >= 1030
+
+
 def test_limited_time_tab_roi_covers_third_tab():
-    # 「渔乐无穷」中心在 x≈684；ROI 右边界不够会把文字截断成「渔牙」
+    # 当前 4 个 tab（积分活动/吸灵活动/荣誉翻倍/渔乐无穷）最右侧到 x≈1030；
+    # ROI 右边界不够会把文字截断，tab 点击和页面特征都会失效
     x, y, w, h = G.O_LIMITED_TIME_TABS.roi
-    assert x + w >= 800
+    assert x + w >= 1030
 
 
 def test_engine_dispatches_limited_time_tab_target():
