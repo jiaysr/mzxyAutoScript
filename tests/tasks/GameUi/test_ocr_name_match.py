@@ -8,6 +8,9 @@
 
 修法：**单字名称要求整体相等**（仙居福地的 焱/垚/森/淼/鑫），
 多字名称仍然允许包含，方便容忍「沙灵神像」这类多的字。
+
+2026-12-14 同样的问题从快路径复发：`ocr_name_pick` 的「包含」分支又把
+「水夹」当成「水」，锁敌通过但战斗检查停手，两边来回切换卡死。
 """
 from tasks.GameUi.core.ocr import OcrHelpers
 
@@ -27,11 +30,25 @@ def test_single_char_name_ignores_spaces():
     assert OcrHelpers.ocr_name_match('淼精英', '淼') is False
 
 
+def test_single_char_name_pick_requires_exact_match():
+    # 锁敌快路径（ui_target_name_rec）用的 ocr_name_pick 必须和 ocr_name_match 一致：
+    # 「水夹」不能被认成「水」，否则锁敌成功、战斗检查立刻判目标变化
+    names = ['淼', '水']
+    assert OcrHelpers.ocr_name_pick('淼', names) == '淼'
+    assert OcrHelpers.ocr_name_pick('水', names) == '水'
+    assert OcrHelpers.ocr_name_pick(' 水 ', names) == '水'
+    assert OcrHelpers.ocr_name_pick('水夹', names) is None
+    assert OcrHelpers.ocr_name_pick('水灵', names) is None
+    assert OcrHelpers.ocr_name_pick('淼精英', names) is None
+
+
 def test_multi_char_name_still_allows_containment():
     assert OcrHelpers.ocr_name_match('沙灵神', '沙灵神') is True
     assert OcrHelpers.ocr_name_match('沙灵神(精英)', '沙灵神') is True
     # 前两字不同 -> 不匹配
     assert OcrHelpers.ocr_name_match('舞娘', '沙灵神') is False
+    # 快路径对多字名仍容忍后缀
+    assert OcrHelpers.ocr_name_pick('沙灵神(精英)', ['沙灵神']) == '沙灵神'
 
 
 def test_multi_char_name_fuzzy_match():

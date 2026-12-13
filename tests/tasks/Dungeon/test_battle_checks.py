@@ -87,9 +87,9 @@ def test_target_name_ocr_runs_at_most_once_per_interval(monkeypatch):
 
     fake = _battle_stop_fake(object(), ui_target_name=read_name)
 
-    # 进入战斗后立即识别一次
+    # 进入战斗后立即识别一次，且与锁敌共用目标名白名单快路径
     assert DungeonBase._dungeon_battle_stop(fake) is False
-    assert ocr_calls == [{}]
+    assert ocr_calls == [{'names': ['Boss']}]
 
     # 间隔内的后续技能轮次不再 OCR
     now[0] = 100.5

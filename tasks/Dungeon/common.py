@@ -829,11 +829,13 @@ class DungeonBase(GameUi, DungeonAssets):
         if self.ui_target_action(image=image) != ACTION_ATTACK:
             logger.info('Target action changed, stop attacking')
             return True
-        # 目标名 OCR 比模板判断重得多，每秒最多一次；开战时已由锁敌流程校验过名字
+        # 目标名 OCR 比模板判断重得多，每秒最多一次；开战时已由锁敌流程校验过名字。
+        # 和锁敌用同一套白名单快路径（ui_target_name_rec），避免「水夹」这类 OCR 杂字
+        # 在锁敌时被当成「水」、到战斗检查又被判成目标变化，来回切换卡死。
         if now >= self._dungeon_next_target_name_check:
             self._dungeon_next_target_name_check = (
                 now + self.DUNGEON_TARGET_NAME_CHECK_INTERVAL)
-            name = self.ui_target_name()
+            name = self.ui_target_name(names=self._dungeon_fight_target)
             if not name:
                 # 右上角菜单可能挡住目标名，收起后重读一次
                 name = self.ui_target_name(close_menu=True)

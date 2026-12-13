@@ -61,6 +61,14 @@ class OcrHelpers(BaseTask, GameUiAssets):
                 continue
             if ocr_text == name:
                 return name
+            # 单字名（仙居福地 焱/垚/森/淼/鑫）必须整体相等，和 ocr_name_match 保持一致。
+            # 「水夹」「水灵」这类带该字的其它目标不能靠「包含」命中：
+            # 快路径一旦把「水夹」认成「水」，锁敌会通过、战斗检查却判目标变了，
+            # 两边来回切换就会卡死（真机 2026-12-14 淼的房间）。
+            if len(name) == 1:
+                if re.sub(r'[^\u4e00-\u9fa5]', '', ocr_text) == name:
+                    return name
+                continue
             window = ocr_text[:len(name)]
             ratio = difflib.SequenceMatcher(None, window, name).ratio()
             if name in ocr_text:
