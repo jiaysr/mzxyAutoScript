@@ -116,23 +116,32 @@ class MapNavigation(BaseTask, GameUiAssets):
         """
         if not text:
             return None
-        # 分隔符含 ; / ； / ~ / -：PP-OCRv5 偶尔把「,」读成「;」（真机实测 338,105 -> 338;105）
-        match = re.search(r'(\d{1,3})\s*[,，;；.．:：~-]\s*(\d{1,3})', text)
-        if match:
-            name = re.sub(r'[^\u4e00-\u9fa5]', '', text[:match.start()])
-            name = cls.map_fix_name(name)
-            if not name:
-                return None
-            return name, int(match.group(1)), int(match.group(2))
-        # 没有分隔符：OCR 有时把逗号漏掉（如 122,212 读成 122212），尝试拆分末尾数字串
-        match = re.search(r'(\d{1,6})\s*$', text)
-        if not match:
+        # 坐标可能被 OCR 读成任意分隔符（, ； : 等），甚至多出一个分隔符
+        # （真机实测 世界之巅221,156 -> 世界之巅221:1:56）。把所有连续的数字段
+        # 整体取出来再统一解析，不能只匹配前两段，否则 221:1:56 会被错认成 (221, 1)。
+        matches = list(re.finditer(r'\d+(?:\s*[,，;；.．:：~-]\s*\d+)*', text))
+        if not matches:
             return None
+        # 地点名在坐标前，取最后一组数字作为坐标（避免地点名/其他文字里的数字干扰）
+        match = matches[-1]
         name = re.sub(r'[^\u4e00-\u9fa5]', '', text[:match.start()])
         name = cls.map_fix_name(name)
         if not name:
             return None
-        return cls.map_split_digits(name, match.group(1), hint)
+
+        digits = ''.join(re.findall(r'\d+', match.group(0)))
+        if not digits:
+            return None
+
+        # 正常情况：恰好两段、各 1~3 位。其余情况（漏掉分隔符、多出分隔符等）
+        # 统一走 map_split_digits，用上一次坐标 hint 消歧。
+        groups = re.findall(r'\d+', match.group(0))
+        if len(groups) == 2 and len(groups[0]) <= 3 and len(groups[1]) <= 3:
+            return name, int(groups[0]), int(groups[1])
+
+        if len(digits) > 6:
+            return None
+        return cls.map_split_digits(name, digits, hint)
 
     @staticmethod
     def map_split_digits(name: str, digits: str, hint=None):
